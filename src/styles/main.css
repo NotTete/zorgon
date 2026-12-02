@@ -88,6 +88,15 @@ body {
   margin-top: 0;
 }
 
+.welcome-logo {
+  display: block;
+  width: 132px;
+  height: auto;
+  margin: 0 auto 1.5rem;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
 .markdown-body h1,
 .markdown-body h2,
 .markdown-body h3,
@@ -630,6 +639,77 @@ body {
   color: var(--muted);
   font-size: 0.78rem;
   font-variant-numeric: tabular-nums;
+}
+
+.command-suggestions {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 0.4rem);
+  max-height: min(45vh, 340px);
+  padding: 0.3rem;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+
+.command-suggestion {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  width: 100%;
+  padding: 0.32rem 0.5rem;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg);
+  font-family: var(--mono-font);
+  font-size: calc(var(--mono-size) * 0.95);
+  text-align: left;
+  cursor: pointer;
+}
+
+.command-suggestion:hover,
+.command-suggestion.selected {
+  background: var(--selection);
+  color: var(--bright);
+}
+
+.command-suggestion-kind {
+  flex: none;
+  min-width: 3.7rem;
+  color: var(--muted);
+  font-family: var(--font-family);
+  font-size: 0.72em;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.command-suggestion-label {
+  flex: none;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-suggestion-detail {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--font-family);
+  font-size: 0.82em;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-suggestion.selected .command-suggestion-kind,
+.command-suggestion.selected .command-suggestion-detail {
+  color: var(--subtle);
 }
 
 mark.search-hit {

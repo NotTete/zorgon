@@ -21,6 +21,13 @@ import type {
   LinkResolution,
   Theme,
 } from "./types";
+import {
+  buildCompletions,
+  parseCompletionInput,
+  type CompletionItem,
+  type CompletionMode,
+  type PathEntry,
+} from "./ui/completion";
 import { Lightbox } from "./ui/lightbox";
 import { isEditableTarget, Keymap } from "./ui/keymap";
 import { Search } from "./ui/search";
@@ -49,6 +56,7 @@ const searchInput = el<HTMLInputElement>("#search-input");
 const searchCount = el<HTMLElement>("#search-count");
 const commandBar = el<HTMLElement>("#command-bar");
 const commandInput = el<HTMLInputElement>("#command-input");
+const commandSuggestions = el<HTMLElement>("#command-suggestions");
 const helpPanel = el<HTMLElement>("#help");
 const lightboxOverlay = el<HTMLElement>("#lightbox");
 const lightboxImage = el<HTMLImageElement>("#lightbox-img");
@@ -85,6 +93,22 @@ const lightbox = new Lightbox(lightboxOverlay, lightboxImage);
 let keymap: Keymap | null = null;
 let diagramRenderer: DiagramRenderer | null = null;
 let currentDoc: DocumentData | null = null;
+
+let suggestionItems: CompletionItem[] = [];
+let suggestionIndex = 0;
+let suggestionNavigated = false;
+let suggestionMode: CompletionMode | "" = "";
+let suggestionTimer = 0;
+let suggestionSeq = 0;
+
+const SUGGESTION_KIND_LABELS: Record<CompletionItem["kind"], string> = {
+  command: "cmd",
+  theme: "theme",
+  file: "file",
+  directory: "dir",
+  setting: "set",
+  value: "value",
+};
 
 interface HistoryEntry {
   doc: DocumentData | null;
@@ -277,8 +301,12 @@ Counts work like Vim: \`5j\`, \`3G\`.
 :theme NAME         switch Base16 theme
 :set font_size=18   change a setting at runtime
 :toc                toggle the table of contents
+:help               show keys
 :quit               close this window
 \`\`\`
+
+The command bar completes commands, paths after \`open\`, themes after
+\`theme\`, and settings after \`set\`. Press \`Tab\` to accept a suggestion.
 
 ## Security
 
@@ -354,12 +382,21 @@ async function displayDocument(
   updateStatus();
 }
 
+function addWelcomeLogo(): void {
+  const logo = document.createElement("img");
+  logo.className = "welcome-logo";
+  logo.src = "/zorgon.svg";
+  logo.alt = "Zorgon";
+  content.prepend(logo);
+}
+
 async function displayWelcome(options: DisplayOptions): Promise<void> {
   currentDoc = null;
   statusline.setFile("Zorgon");
   setWindowTitle("Zorgon");
   const { ok } = renderContent(welcomeMarkdown(), null);
   if (!ok) return;
+  addWelcomeLogo();
 
   if (typeof options.scrollY === "number") {
     window.scrollTo(0, options.scrollY);
@@ -612,9 +649,23 @@ function openSearch(initial?: string): void {
   if (value) search.setQuery(value, true);
 }
 
+function hideCommandSuggestions(): void {
+  suggestionItems = [];
+  suggestionIndex = 0;
+  suggestionNavigated = false;
+  commandSuggestions.hidden = true;
+  commandSuggestions.replaceChildren();
+  commandInput.setAttribute("aria-expanded", "false");
+  commandInput.removeAttribute("aria-activedescendant");
+}
+
 function closeCommand(): void {
   commandBar.hidden = true;
   commandInput.blur();
+  window.clearTimeout(suggestionTimer);
+  suggestionSeq += 1;
+  suggestionMode = "";
+  hideCommandSuggestions();
 }
 
 function openCommand(initial = ""): void {
@@ -622,10 +673,132 @@ function openCommand(initial = ""): void {
   commandBar.hidden = false;
   commandInput.focus();
   commandInput.select();
+  suggestionIndex = 0;
+  suggestionNavigated = false;
+  suggestionMode = "";
+  void updateCommandSuggestions();
 }
 
 function toggleHelp(force?: boolean): void {
-  helpPanel.hidden = force ?? !helpPanel.hidden;
+  const show = force ?? helpPanel.hidden;
+  helpPanel.hidden = !show;
+}
+
+function renderCommandSuggestions(): void {
+  if (commandBar.hidden || suggestionItems.length === 0) {
+    hideCommandSuggestions();
+    return;
+  }
+
+  const fragment = document.createDocumentFragment();
+  suggestionItems.forEach((item, index) => {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.id = `command-suggestion-${index}`;
+    row.className = "command-suggestion";
+    row.setAttribute("role", "option");
+    row.setAttribute("aria-selected", String(index === suggestionIndex));
+    if (index === suggestionIndex) row.classList.add("selected");
+
+    const kind = document.createElement("span");
+    kind.className = "command-suggestion-kind";
+    kind.textContent = SUGGESTION_KIND_LABELS[item.kind];
+
+    const label = document.createElement("span");
+    label.className = "command-suggestion-label";
+    label.textContent = item.label;
+
+    const detail = document.createElement("span");
+    detail.className = "command-suggestion-detail";
+    detail.textContent = item.detail;
+
+    row.append(kind, label, detail);
+    row.addEventListener("mousedown", (event) => event.preventDefault());
+    row.addEventListener("click", () => applyCommandSuggestion(index));
+    fragment.append(row);
+  });
+
+  commandSuggestions.replaceChildren(fragment);
+  commandSuggestions.hidden = false;
+  commandInput.setAttribute("aria-expanded", "true");
+  commandInput.setAttribute(
+    "aria-activedescendant",
+    `command-suggestion-${suggestionIndex}`,
+  );
+  commandSuggestions
+    .querySelector(".selected")
+    ?.scrollIntoView({ block: "nearest" });
+}
+
+function setCommandSuggestions(items: CompletionItem[]): void {
+  suggestionItems = items;
+  suggestionIndex = 0;
+  suggestionNavigated = false;
+  renderCommandSuggestions();
+}
+
+async function updateCommandSuggestions(): Promise<void> {
+  if (commandBar.hidden) return;
+  window.clearTimeout(suggestionTimer);
+
+  const query = parseCompletionInput(commandInput.value);
+  if (query.mode !== suggestionMode) {
+    suggestionMode = query.mode;
+    setCommandSuggestions([]);
+  }
+
+  const seq = ++suggestionSeq;
+  const themeNames = themes.map((item) => item.name);
+  if (query.mode !== "open") {
+    setCommandSuggestions(buildCompletions(query, themeNames));
+    return;
+  }
+
+  const base = currentDoc?.dir ?? "";
+  if (!inTauri()) return;
+
+  let paths: PathEntry[] = [];
+  try {
+    paths = await invoke<PathEntry[]>("complete_path", {
+      base,
+      token: query.token,
+    });
+  } catch (err) {
+    console.warn("zorgon: path completion failed", err);
+  }
+  if (seq !== suggestionSeq || commandBar.hidden) return;
+  setCommandSuggestions(buildCompletions(query, themeNames, paths));
+}
+
+function refreshCommandSuggestions(): void {
+  window.clearTimeout(suggestionTimer);
+  suggestionSeq += 1;
+  if (parseCompletionInput(commandInput.value).mode === "open") {
+    suggestionTimer = window.setTimeout(() => {
+      void updateCommandSuggestions();
+    }, 60);
+  } else {
+    void updateCommandSuggestions();
+  }
+}
+
+function moveCommandSuggestion(delta: number): void {
+  if (suggestionItems.length === 0) return;
+  suggestionIndex =
+    (suggestionIndex + delta + suggestionItems.length) % suggestionItems.length;
+  suggestionNavigated = true;
+  renderCommandSuggestions();
+}
+
+function applyCommandSuggestion(index: number): void {
+  const item = suggestionItems[index];
+  if (!item) return;
+  const { start } = parseCompletionInput(commandInput.value);
+  const value = commandInput.value.slice(0, start) + item.value;
+  commandInput.value = value;
+  commandInput.setSelectionRange(value.length, value.length);
+  suggestionNavigated = false;
+  void updateCommandSuggestions();
 }
 
 function runSearchWord(): void {
@@ -1095,10 +1268,35 @@ function setupStaticEvents(): void {
     }
   });
 
+  commandInput.addEventListener("input", refreshCommandSuggestions);
   commandInput.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (!commandSuggestions.hidden && suggestionItems.length > 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        moveCommandSuggestion(event.key === "ArrowDown" ? 1 : -1);
+        return;
+      }
+    }
+    if (event.key === "Tab") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!commandSuggestions.hidden && suggestionItems.length > 0) {
+        applyCommandSuggestion(suggestionIndex);
+      }
+      return;
+    }
     if (event.key === "Enter") {
       event.preventDefault();
       event.stopPropagation();
+      if (
+        suggestionNavigated &&
+        !commandSuggestions.hidden &&
+        suggestionItems.length > 0
+      ) {
+        applyCommandSuggestion(suggestionIndex);
+        return;
+      }
       const value = commandInput.value;
       closeCommand();
       void executeCommand(value);

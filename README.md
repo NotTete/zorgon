@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="packaging/zorgon.svg" alt="Zorgon logo" width="128">
+</p>
+
 # Zorgon
 
 A fast, minimal, read-only Markdown viewer for Linux, in the spirit of
@@ -138,6 +142,11 @@ quit = ["q", "Ctrl+q"]
 :version            show version
 :quit               close this window
 ```
+
+The command bar completes command names, file paths after `:open`, theme names
+after `:theme`, and setting names/values after `:set`. `Tab` accepts the
+highlighted suggestion, `↑`/`↓` move the selection, and `Enter` runs the
+command.
 
 Runtime settings: `font_size`, `mono_size`, `line_height`, `max_width`,
 `font_family`, `mono_font`, `zoom`, `statusline`, `remote_images`,

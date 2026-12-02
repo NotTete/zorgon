@@ -26,6 +26,9 @@ use watcher::WatcherRegistry;
 
 const MAX_THEME_BYTES: u64 = 256 * 1024;
 const MAX_USER_THEMES: usize = 100;
+const MAX_PATH_COMPLETIONS: usize = 64;
+const MAX_PATH_SCAN: usize = 4096;
+const MAX_COMPLETION_TOKEN: usize = 4096;
 
 #[derive(Debug, Clone, Default)]
 struct Initial {
@@ -283,6 +286,96 @@ fn read_document(state: State<'_, AppState>, path: String) -> Result<Document, S
     Ok(doc)
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PathCompletion {
+    name: String,
+    /// Replacement for the token being completed, keeping the user's style
+    /// (relative, absolute, or `~/...`).
+    replacement: String,
+    directory: bool,
+}
+
+fn complete_path_entries(base: &str, token: &str) -> Vec<PathCompletion> {
+    if token.len() > MAX_COMPLETION_TOKEN {
+        return Vec::new();
+    }
+    if token == "~" {
+        return vec![PathCompletion {
+            name: "~".into(),
+            replacement: "~/".into(),
+            directory: true,
+        }];
+    }
+
+    let (dir_part, name_prefix) = match token.rfind('/') {
+        Some(index) => (&token[..=index], &token[index + 1..]),
+        None => ("", token),
+    };
+
+    let base_dir = if base.trim().is_empty() {
+        std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+    } else {
+        PathBuf::from(base)
+    };
+
+    let lookup = if dir_part.is_empty() {
+        base_dir
+    } else if let Some(rest) = dir_part.strip_prefix("~/") {
+        match directories::BaseDirs::new() {
+            Some(base_dirs) if rest.is_empty() => base_dirs.home_dir().to_path_buf(),
+            Some(base_dirs) => base_dirs.home_dir().join(rest),
+            None => return Vec::new(),
+        }
+    } else if dir_part.starts_with('/') {
+        PathBuf::from(dir_part)
+    } else {
+        base_dir.join(dir_part)
+    };
+
+    let Ok(read_dir) = std::fs::read_dir(&lookup) else {
+        return Vec::new();
+    };
+
+    let prefix = name_prefix.to_lowercase();
+    let mut entries = Vec::new();
+    for entry in read_dir.flatten().take(MAX_PATH_SCAN) {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.is_empty() || !name.to_lowercase().starts_with(&prefix) {
+            continue;
+        }
+        if name.starts_with('.') && !name_prefix.starts_with('.') {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let directory = meta.is_dir();
+        if !directory && !meta.is_file() {
+            continue;
+        }
+        entries.push(PathCompletion {
+            name: name.clone(),
+            replacement: format!("{dir_part}{name}{}", if directory { "/" } else { "" }),
+            directory,
+        });
+    }
+
+    entries.sort_by(|a, b| {
+        b.directory
+            .cmp(&a.directory)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    entries.truncate(MAX_PATH_COMPLETIONS);
+    entries
+}
+
+#[tauri::command]
+fn complete_path(base: String, token: String) -> Vec<PathCompletion> {
+    complete_path_entries(&base, &token)
+}
+
 #[tauri::command]
 fn set_watch(
     window: Window,
@@ -473,6 +566,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             bootstrap,
             read_document,
+            complete_path,
             set_watch,
             render_graphviz,
             resolve_link,
@@ -511,5 +605,60 @@ mod tests {
         );
         assert_eq!(state.next_window_label(), "doc-1");
         assert_eq!(state.next_window_label(), "doc-2");
+    }
+
+    #[test]
+    fn path_completion_filters_and_sorts() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir(root.join("docs")).unwrap();
+        std::fs::create_dir(root.join(".git")).unwrap();
+        std::fs::write(root.join("README.md"), "# readme").unwrap();
+        std::fs::write(root.join("notes.md"), "# notes").unwrap();
+        std::fs::write(root.join(".hidden.md"), "# hidden").unwrap();
+        let base = root.to_string_lossy();
+
+        let entries = complete_path_entries(&base, "re");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "README.md");
+        assert_eq!(entries[0].replacement, "README.md");
+        assert!(!entries[0].directory);
+
+        let entries = complete_path_entries(&base, "");
+        assert_eq!(entries[0].name, "docs");
+        assert!(entries[0].directory);
+        assert_eq!(entries[0].replacement, "docs/");
+        assert!(entries.iter().all(|entry| !entry.name.starts_with('.')));
+
+        let entries = complete_path_entries(&base, ".g");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, ".git");
+    }
+
+    #[test]
+    fn path_completion_keeps_relative_and_absolute_style() {
+        let dir = tempfile::tempdir().unwrap();
+        let docs = dir.path().join("docs");
+        std::fs::create_dir(&docs).unwrap();
+        std::fs::write(docs.join("guide.md"), "# guide").unwrap();
+        let base = dir.path().to_string_lossy();
+
+        let entries = complete_path_entries(&base, "docs/g");
+        assert_eq!(entries[0].replacement, "docs/guide.md");
+
+        let token = format!("{}/docs/g", dir.path().display());
+        let entries = complete_path_entries(&base, &token);
+        assert_eq!(
+            entries[0].replacement,
+            format!("{}/docs/guide.md", dir.path().display())
+        );
+    }
+
+    #[test]
+    fn path_completion_handles_missing_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path().to_string_lossy();
+        assert!(complete_path_entries(&base, "missing/").is_empty());
+        assert!(complete_path_entries(&base, &"x".repeat(MAX_COMPLETION_TOKEN + 1)).is_empty());
     }
 }
