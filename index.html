@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>mdview</title>
+  </head>
+  <body>
+    <div id="app">
+      <main id="content" class="markdown-body" tabindex="-1"></main>
+
+      <div id="banner" class="banner" hidden role="alert">
+        <span id="banner-text"></span>
+        <button id="banner-close" type="button" aria-label="Dismiss">×</button>
+      </div>
+
+      <aside id="toc" class="toc" hidden aria-label="Table of contents">
+        <div class="toc-title">Contents</div>
+        <nav id="toc-nav"></nav>
+      </aside>
+
+      <div id="search-bar" class="search-bar" hidden>
+        <span class="prompt">/</span>
+        <input
+          id="search-input"
+          type="text"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          aria-label="Search document"
+        />
+        <span id="search-count" class="search-count"></span>
+      </div>
+
+      <div id="command-bar" class="command-bar" hidden>
+        <span class="prompt">:</span>
+        <input
+          id="command-input"
+          type="text"
+          autocomplete="off"
+          autocapitalize="off"
+          spellcheck="false"
+          aria-label="Command"
+        />
+      </div>
+
+      <div id="help" class="help" hidden aria-label="Help">
+        <h2>mdview — keys</h2>
+        <div class="help-grid">
+          <span><kbd>j</kbd>/<kbd>k</kbd></span><span>scroll line</span>
+          <span><kbd>Ctrl+d</kbd>/<kbd>Ctrl+u</kbd></span><span>half page</span>
+          <span><kbd>Ctrl+f</kbd>/<kbd>Ctrl+b</kbd></span><span>page</span>
+          <span><kbd>gg</kbd>/<kbd>G</kbd></span><span>top / bottom</span>
+          <span><kbd>H</kbd>/<kbd>M</kbd>/<kbd>L</kbd></span><span>viewport top / middle / bottom</span>
+          <span><kbd>{</kbd>/<kbd>}</kbd></span><span>previous / next heading</span>
+          <span><kbd>/</kbd></span><span>search</span>
+          <span><kbd>n</kbd>/<kbd>N</kbd></span><span>next / previous match</span>
+          <span><kbd>*</kbd></span><span>search selection</span>
+          <span><kbd>Tab</kbd></span><span>table of contents</span>
+          <span><kbd>:</kbd></span><span>command</span>
+          <span><kbd>r</kbd></span><span>reload</span>
+          <span><kbd>gx</kbd></span><span>open link under mouse</span>
+          <span><kbd>yy</kbd></span><span>copy selection / code block</span>
+          <span><kbd>+</kbd>/<kbd>-</kbd>/<kbd>0</kbd></span><span>zoom in / out / reset</span>
+          <span><kbd>Ctrl+o</kbd>/<kbd>Ctrl+i</kbd></span><span>back / forward</span>
+          <span><kbd>q</kbd></span><span>quit</span>
+          <span><kbd>?</kbd></span><span>this help</span>
+          <span><kbd>Esc</kbd></span><span>close overlay</span>
+        </div>
+        <p class="help-note">Counts work like Vim: <kbd>5j</kbd>, <kbd>3G</kbd>. Press <kbd>Esc</kbd> or <kbd>?</kbd> to close.</p>
+      </div>
+
+      <div id="lightbox" class="lightbox" hidden>
+        <img id="lightbox-img" alt="" />
+      </div>
+
+      <footer id="statusline" class="statusline">
+        <span id="st-file" class="st-file">mdview</span>
+        <span id="st-heading" class="st-heading"></span>
+        <span id="st-message" class="st-message"></span>
+        <span id="st-search" class="st-search"></span>
+        <span id="st-pos" class="st-pos">0%</span>
+        <span id="st-zoom" class="st-zoom">100%</span>
+      </footer>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

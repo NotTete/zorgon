@@ -1,0 +1,32 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "mdview",
+  "version": "0.1.0",
+  "identifier": "org.mdview.Mdview",
+  "build": {
+    "beforeDevCommand": "npm run build && npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' mdview: data: https:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; frame-src 'self' diagram: http://diagram.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; media-src 'self' mdview: https:"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png"
+    ],
+    "category": "Office",
+    "shortDescription": "Minimal read-only Markdown viewer",
+    "longDescription": "A fast, minimal, keyboard-first Markdown viewer in the spirit of Zathura."
+  }
+}

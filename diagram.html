@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>mdview diagram</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: transparent;
+        overflow: hidden;
+      }
+      #stage {
+        display: flex;
+        justify-content: center;
+        align-items: flex-start;
+        padding: 8px 0;
+        box-sizing: border-box;
+        min-height: 40px;
+      }
+      #stage svg {
+        max-width: 100%;
+        height: auto;
+      }
+      .error {
+        font: 13px/1.5 monospace;
+        white-space: pre-wrap;
+        padding: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <script type="module" src="/src/diagram/diagram.ts"></script>
+  </body>
+</html>

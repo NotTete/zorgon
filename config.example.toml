@@ -1,0 +1,40 @@
+# mdview configuration
+# Default path: $XDG_CONFIG_HOME/mdview/config.toml
+# Override with: mdview --config PATH FILE
+
+[ui]
+theme = "auto"                 # auto | base16-* | user theme file stem
+font_family = "Inter"
+font_size = 16
+line_height = 1.6
+max_width = 900
+mono_font = "JetBrainsMono Nerd Font"
+mono_size = 14
+zoom = 1.0
+statusline = true
+watch = true
+single_instance_reuse = false  # true: open new files in the first window
+
+[security]
+allow_html = false             # opt-in DOMPurify-filtered raw HTML
+remote_images = "ask"          # ask | allow | block
+max_document_bytes = 10485760
+max_image_bytes = 20971520
+max_diagrams = 50
+max_diagram_bytes = 102400
+diagram_timeout_ms = 5000
+allowed_roots = []             # extra directories local links/images may use
+
+[markdown]
+math = true
+mermaid = true
+graphviz = true
+frontmatter = "hide"           # hide | table | code
+
+[keys]
+# Each value is an array of key names. Single characters, "<Down>", "<Tab>",
+# "Ctrl+d", "Alt+<Left>", and sequences such as "gg" or "gx" are supported.
+# scroll_down = ["j", "<Down>"]
+# scroll_up = ["k", "<Up>"]
+# quit = ["q", "Ctrl+q"]
+# toc = ["<Tab>"]

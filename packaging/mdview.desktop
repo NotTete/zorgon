@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=mdview
+Comment=Minimal read-only Markdown viewer
+Exec=mdview %f
+MimeType=text/markdown;text/x-markdown;
+Categories=Office;Viewer;
+Icon=mdview
+StartupWMClass=mdview
+Terminal=false
