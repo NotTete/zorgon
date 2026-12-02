@@ -22,6 +22,9 @@
         gdk-pixbuf
         atk
         openssl
+        # GTK's Wayland backend needs the desktop interface schema to compute
+        # a valid DPI; without it WebKitGTK gets a negative page zoom.
+        gsettings-desktop-schemas
       ];
 
       nativeBuildInputs = with pkgs; [
@@ -109,6 +112,7 @@
         ]);
         shellHook = ''
           export PATH="$PWD/node_modules/.bin:$PATH"
+          export XDG_DATA_DIRS="${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/${pkgs.gsettings-desktop-schemas.name}:''${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
         '';
       };
 

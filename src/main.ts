@@ -1210,6 +1210,17 @@ async function init(): Promise<void> {
   if (boot?.warning) showBanner(boot.warning, false);
   if (boot?.error) showBanner(boot.error, true);
 
+  // WebKitGTK derives page zoom from the GTK font DPI. An unwrapped GTK app
+  // on Wayland can miss gsettings-desktop-schemas, making GTK report DPI=-1
+  // and WebKit compute a negative zoom. The Nix package/dev shell provide the
+  // schema; this guard explains the failure for manual builds.
+  if (window.devicePixelRatio < 0 || window.innerWidth < 0) {
+    showBanner(
+      "WebKitGTK could not determine the display DPI. Install gsettings-desktop-schemas (or use the Nix package) and restart. See README.md.",
+      true,
+    );
+  }
+
   if (boot?.document) {
     await displayDocument(boot.document, { recordHistory: true });
   } else {

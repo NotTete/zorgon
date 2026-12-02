@@ -183,8 +183,10 @@ timeouts.
 - Mermaid and DOMPurify are third-party parsers. They are sandboxed/sanitized,
   but a browser-engine or parser bug remains a residual risk. Keep WebKitGTK and
   dependencies updated.
-- The X11 fallback is an environment workaround for a WebKitGTK/Wayland layout
-  bug, not a security boundary.
+- Wayland rendering requires `gsettings-desktop-schemas` so GTK can report a
+  valid DPI; a missing schema is a packaging/rendering issue, not a security
+  boundary. The Nix package and dev shell provide it. The X11 fallback is only
+  for unrelated graphics-driver problems.
 - The diagram-origin choice relies on the iframe origin remaining distinct from
   the app origin. Do not change the `diagram://` handler to serve app pages or
   add a same-origin fallback without re-running the isolation probe.

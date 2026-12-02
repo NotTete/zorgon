@@ -48,19 +48,26 @@ npm run tauri dev
 `npm run tauri dev` builds the frontend once before starting Vite so the
 `diagram://` protocol always has `dist/diagram.html` to serve.
 
-### Wayland / NVIDIA note
+### Wayland / DPI note
 
-On the development machine (NVIDIA + Wayland), WebKitGTK lays the page out in a
-zero-width column with a broken viewport. The application code is correct; this
-is an upstream WebKitGTK/Wayland behavior. Running with the X11 backend works:
+WebKitGTK derives its page zoom from the GTK font DPI. If the desktop interface
+GSettings schema is missing, GTK reports `DPI=-1`, WebKitGTK computes a negative
+page zoom, and the page collapses to a one-character-wide column
+(`devicePixelRatio < 0`, negative `innerWidth`). This is a packaging problem,
+not a Markdown or layout problem.
+
+The Nix package and the `nix develop` shell both put
+`gsettings-desktop-schemas` on `XDG_DATA_DIRS`, so mdview works under Wayland
+out of the box, including NVIDIA + Hyprland. Manual builds must do the same.
+If you see the collapsed layout, install `gsettings-desktop-schemas` (or add its
+`share/gsettings-schemas/*` directory to `XDG_DATA_DIRS`) and restart. mdview
+shows a banner explaining this when it detects an invalid DPI.
+
+X11 remains a fallback for graphics-driver issues unrelated to the schema:
 
 ```bash
 GDK_BACKEND=x11 mdview README.md
 ```
-
-`WEBKIT_DISABLE_DMABUF_RENDERER=1` did not change the result in the tested
-version. The Nix package does not force X11; use the environment variable on
-affected hosts.
 
 ## CLI
 
@@ -259,3 +266,5 @@ flake.nix               dev shell and package
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+asda
