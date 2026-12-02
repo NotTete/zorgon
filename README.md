@@ -1,6 +1,4 @@
-<p align="center">
-  <img src="packaging/zorgon.svg" alt="Zorgon logo" width="128">
-</p>
+![Zorgon logo](packaging/zorgon.svg)
 
 # Zorgon
 
@@ -28,6 +26,8 @@ zorgon - < notes.md
 - Base16 color schemes, built-in and user-provided YAML.
 - Keyboard-first navigation, search, table of contents, command bar, history,
   zoom, lightbox, and live reload.
+- Live reload keeps the visible content anchored when edits happen elsewhere,
+  and follows changes that are on screen.
 - One document per window; multiple windows; single-instance forwarding.
 - Files, stdin, and a path-validated `zorgon://` image protocol.
 
@@ -38,6 +38,48 @@ With Nix (recommended):
 ```bash
 nix build .#zorgon
 nix run .#zorgon -- README.md
+```
+
+### NixOS module
+
+The flake exports `nixosModules.default`, which installs a wrapped Zorgon with
+declarative defaults:
+
+```nix
+{
+  inputs.zorgon.url = "github:NotTete/zorgon";
+
+  imports = [ inputs.zorgon.nixosModules.default ];
+
+  programs.zorgon = {
+    enable = true;
+    theme = "rose-pine"; # or a built-in base16-* name
+    themes.rose-pine = {
+      variant = "dark";
+      base00 = "#191724";
+      # ... base01 through base0F
+    };
+    fontFamily = "Inter";
+    fontSize = 16.0;
+    monoFont = "JetBrainsMono Nerd Font";
+    monoSize = 14.0;
+    zoom = 1.0;
+    settings.ui.line_height = 1.6; # any other config.toml key
+  };
+}
+```
+
+A theme can also be a path to an existing YAML file instead of an attrset.
+
+The generated configuration is a fallback: an explicit `--config PATH` or an
+existing `$XDG_CONFIG_HOME/zorgon/config.toml` takes precedence. Flake consumers
+that do not use NixOS can call:
+
+```nix
+inputs.zorgon.lib.mkZorgon pkgs {
+  settings = { ... };
+  themes = { ... };
+}
 ```
 
 Development:
@@ -108,7 +150,7 @@ zorgon [FILE] [OPTIONS]
 | `r` | reload |
 | `q` | quit |
 | `+` / `-` / `0` | zoom in / out / reset |
-| `Ctrl+o` / `Ctrl+i`, `Alt+←` / `Alt+→` | history back / forward |
+| `Ctrl+j` / `Ctrl+k`, `Ctrl+o` / `Ctrl+i`, `Alt+←` / `Alt+→` | history back / forward (files and sections) |
 | `gx` | open the link under the mouse |
 | `yy` | copy selection, hovered link, or nearest code block |
 | `?` | help |
@@ -116,6 +158,14 @@ zorgon [FILE] [OPTIONS]
 
 Counts work like Vim: `5j`, `3G` (third heading, or 30% down if there are fewer
 headings). `Shift+click` on a relative Markdown link opens it in a new window.
+History back/forward revisits both opened files and section jumps, like a
+browser. Mouse side buttons also move back and forward. With the table of
+contents open, `Tab`/`Shift+Tab` or `j`/`k` or `↑`/`↓` select a heading and
+`Enter` jumps to it and closes the panel. In the search bar,
+`Tab`/`Shift+Tab` cycle matches without moving focus. In the command bar,
+`↑`/`↓` recall history matching the current prefix, `Tab`/`Shift+Tab` cycle
+suggestions, and `Enter` confirms before running. Command history is shared by
+all Zorgon instances.
 
 Search and the command bar are the only text-input states. Bindings can be
 overridden in the `[keys]` section of the config. Values are arrays of key
@@ -143,10 +193,10 @@ quit = ["q", "Ctrl+q"]
 :quit               close this window
 ```
 
-The command bar completes command names, file paths after `:open`, theme names
-after `:theme`, and setting names/values after `:set`. `Tab` accepts the
-highlighted suggestion, `↑`/`↓` move the selection, and `Enter` runs the
-command.
+The command bar fuzzy-finds at most three suggestions. `Tab`/`Shift+Tab` cycle
+them, and `Enter` accepts the highlighted suggestion. Press `Enter` again to
+run the command. `↑`/`↓` recall previous commands. `:open ` (or `Tab` from
+`:open`) lists recent files first, then files near the current document.
 
 Runtime settings: `font_size`, `mono_size`, `line_height`, `max_width`,
 `font_family`, `mono_font`, `zoom`, `statusline`, `remote_images`,
@@ -275,5 +325,3 @@ flake.nix               dev shell and package
 ## License
 
 MIT. See [LICENSE](LICENSE).
-
-asda

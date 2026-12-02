@@ -580,6 +580,13 @@ body {
   background: var(--surface);
 }
 
+.toc-item.selected > a {
+  background: var(--selection);
+  color: var(--bright);
+  outline: 1px solid var(--link);
+  outline-offset: -1px;
+}
+
 .toc-level-1 > a {
   color: var(--fg);
   font-weight: 600;
@@ -693,6 +700,23 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.command-suggestion-argument {
+  flex: none;
+  padding: 0.02em 0.32em;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--code-bg);
+  color: var(--muted);
+  font-family: var(--mono-font);
+  font-size: 0.78em;
+  line-height: 1.45;
+}
+
+.command-suggestion.selected .command-suggestion-argument {
+  border-color: var(--subtle);
+  color: var(--subtle);
 }
 
 .command-suggestion-detail {
@@ -898,6 +922,4 @@ kbd {
   }
 
   .toc {
-    border-right: 0;
-  }
-}
+    border-r

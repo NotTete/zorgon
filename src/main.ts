@@ -7,6 +7,7 @@ import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import "github-markdown-css/github-markdown.css";
 import "katex/dist/katex.min.css";
 import "./styles/main.css";
+import logoUrl from "../packaging/zorgon.svg?url";
 
 import { defaultConfig } from "./defaults";
 import { enhanceContent } from "./renderer/enhance";
@@ -33,7 +34,7 @@ import { isEditableTarget, Keymap } from "./ui/keymap";
 import { Search } from "./ui/search";
 import { Statusline } from "./ui/statusline";
 import { Toc } from "./ui/toc";
-import { clamp, joinPosixPath } from "./util";
+import { clamp, hashString, joinPosixPath } from "./util";
 
 function el<T extends HTMLElement>(selector: string): T {
   const node = document.querySelector<T>(selector);
@@ -73,10 +74,7 @@ const toc = new Toc({
   content,
   panel: tocPanel,
   nav: tocNav,
-  onNavigate: (id) => {
-    toc.scrollToHeading(id);
-    setCurrentHash(id);
-  },
+  onNavigate: (id) => jumpToSection(id),
 });
 
 const search = new Search(content, (state) => {
@@ -97,9 +95,120 @@ let currentDoc: DocumentData | null = null;
 let suggestionItems: CompletionItem[] = [];
 let suggestionIndex = 0;
 let suggestionNavigated = false;
+let suggestionConfirmed = false;
 let suggestionMode: CompletionMode | "" = "";
 let suggestionTimer = 0;
 let suggestionSeq = 0;
+
+const COMMAND_HISTORY_KEY = "zorgon.command-history";
+const MAX_COMMAND_HISTORY = 1000;
+
+let commandHistory = loadLocalCommandHistory();
+let commandHistoryIndex = -1;
+let commandDraft = "";
+
+function loadLocalCommandHistory(): string[] {
+  try {
+    const raw = localStorage.getItem(COMMAND_HISTORY_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (command): command is string =>
+          typeof command === "string" && command.length > 0,
+      )
+      .slice(-MAX_COMMAND_HISTORY);
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalCommandHistory(): void {
+  try {
+    localStorage.setItem(COMMAND_HISTORY_KEY, JSON.stringify(commandHistory));
+  } catch {
+    // Storage can be unavailable; history is only a convenience.
+  }
+}
+
+async function loadPersistedCommandHistory(): Promise<string[]> {
+  if (!inTauri()) return loadLocalCommandHistory();
+  try {
+    const history = await invoke<string[]>("load_command_history");
+    return history
+      .filter(
+        (command): command is string =>
+          typeof command === "string" && command.length > 0,
+      )
+      .slice(-MAX_COMMAND_HISTORY);
+  } catch (err) {
+    console.warn("zorgon: could not load command history", err);
+    return commandHistory;
+  }
+}
+
+async function refreshCommandHistory(): Promise<void> {
+  if (!inTauri()) return;
+  const loaded = await loadPersistedCommandHistory();
+  if (commandHistoryIndex === -1 && loaded.length > 0) {
+    commandHistory = loaded;
+  }
+}
+
+function rememberCommand(value: string): void {
+  const command = value.trim().replace(/^:/, "");
+  if (!command || commandHistory.at(-1) === command) return;
+  commandHistory.push(command);
+  if (commandHistory.length > MAX_COMMAND_HISTORY) commandHistory.shift();
+  if (inTauri()) {
+    void invoke("append_command_history", { command }).catch((err) => {
+      console.warn("zorgon: could not save command history", err);
+    });
+  } else {
+    saveLocalCommandHistory();
+  }
+}
+
+function historyMatches(): string[] {
+  const prefix = commandDraft.trim().replace(/^:/, "").toLowerCase();
+  if (!prefix) return commandHistory;
+  return commandHistory.filter((command) =>
+    command.toLowerCase().startsWith(prefix),
+  );
+}
+
+function recallCommand(delta: 1 | -1): boolean {
+  const matches = historyMatches();
+  if (matches.length === 0) return false;
+
+  if (delta < 0) {
+    if (commandHistoryIndex === -1) {
+      commandHistoryIndex = matches.length - 1;
+    } else if (commandHistoryIndex > 0) {
+      commandHistoryIndex -= 1;
+    } else {
+      return true;
+    }
+    commandInput.value = matches[commandHistoryIndex];
+  } else {
+    if (commandHistoryIndex === -1) return false;
+    if (commandHistoryIndex < matches.length - 1) {
+      commandHistoryIndex += 1;
+      commandInput.value = matches[commandHistoryIndex];
+    } else {
+      commandHistoryIndex = -1;
+      commandInput.value = commandDraft;
+    }
+  }
+
+  const end = commandInput.value.length;
+  commandInput.setSelectionRange(end, end);
+  suggestionConfirmed = false;
+  suggestionNavigated = false;
+  refreshCommandSuggestions();
+  return true;
+}
 
 const SUGGESTION_KIND_LABELS: Record<CompletionItem["kind"], string> = {
   command: "cmd",
@@ -109,6 +218,50 @@ const SUGGESTION_KIND_LABELS: Record<CompletionItem["kind"], string> = {
   setting: "set",
   value: "value",
 };
+
+const RECENT_FILES_KEY = "zorgon.recent-files";
+const MAX_RECENT_FILES = 20;
+
+let recentFiles = loadRecentFiles();
+
+function loadRecentFiles(): string[] {
+  try {
+    const raw = localStorage.getItem(RECENT_FILES_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((path): path is string => typeof path === "string" && path.length > 0)
+      .slice(0, MAX_RECENT_FILES);
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentFiles(): void {
+  try {
+    localStorage.setItem(RECENT_FILES_KEY, JSON.stringify(recentFiles));
+  } catch {
+    // Storage can be unavailable; recent files are only a convenience.
+  }
+}
+
+function rememberFile(path: string | null): void {
+  if (!path) return;
+  recentFiles = [path, ...recentFiles.filter((item) => item !== path)].slice(
+    0,
+    MAX_RECENT_FILES,
+  );
+  saveRecentFiles();
+}
+
+function recentPathEntries(): PathEntry[] {
+  return recentFiles.map((path) => ({
+    name: path.split("/").pop() || path,
+    replacement: path,
+    directory: false,
+  }));
+}
 
 interface HistoryEntry {
   doc: DocumentData | null;
@@ -121,8 +274,15 @@ let historyIndex = -1;
 
 interface PreserveScroll {
   heading: string | null;
+  headingOffset: number;
+  anchorKey: string | null;
+  anchorIndex: number;
+  anchorOffset: number;
   ratio: number;
 }
+
+const SCROLL_BLOCKS =
+  "h1,h2,h3,h4,h5,h6,p,li,pre,table,blockquote,.frontmatter-table";
 
 interface DisplayOptions {
   recordHistory: boolean;
@@ -186,20 +346,104 @@ function applyTypography(): void {
   statusline.setVisible(config.ui.statusline);
 }
 
+function blockKey(element: HTMLElement): string {
+  if (element.id) return `#${element.id}`;
+  const text = (element.textContent ?? "").trim().slice(0, 120);
+  return `${element.tagName}:${hashString(text)}`;
+}
+
+function findBlock(key: string): HTMLElement | null {
+  if (key.startsWith("#")) {
+    const element = document.getElementById(key.slice(1));
+    return element && content.contains(element) ? element : null;
+  }
+  for (const element of content.querySelectorAll<HTMLElement>(SCROLL_BLOCKS)) {
+    if (blockKey(element) === key) return element;
+  }
+  return null;
+}
+
 function captureScroll(): PreserveScroll {
   const max = Math.max(
     1,
     document.documentElement.scrollHeight - window.innerHeight,
   );
+  const heading = toc.nearestHeadingId();
+  const headingElement = heading ? document.getElementById(heading) : null;
+  const height = window.innerHeight;
+  const bandTop = height * 0.25;
+  const bandBottom = height * 0.75;
+  const paddedTop = -height * 0.25;
+  const paddedBottom = height * 1.25;
+  let anchorKey: string | null = null;
+  let anchorIndex = -1;
+  let anchorOffset = 0;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  const blocks = content.querySelectorAll<HTMLElement>(SCROLL_BLOCKS);
+  for (let index = 0; index < blocks.length; index += 1) {
+    const block = blocks[index];
+    const rect = block.getBoundingClientRect();
+    if (rect.bottom < paddedTop || rect.top > paddedBottom) continue;
+
+    const inBand = rect.bottom > bandTop && rect.top < bandBottom;
+    const center = rect.top + rect.height / 2;
+    const distance = Math.abs(center - height / 2);
+    if (inBand || distance < bestDistance) {
+      anchorKey = blockKey(block);
+      anchorIndex = index;
+      anchorOffset = rect.top;
+      bestDistance = distance;
+      if (inBand) break;
+    }
+  }
   return {
-    heading: toc.nearestHeadingId(),
+    heading,
+    headingOffset: headingElement
+      ? headingElement.getBoundingClientRect().top
+      : 0,
+    anchorKey,
+    anchorIndex,
+    anchorOffset,
     ratio: clamp(window.scrollY / max, 0, 1),
   };
 }
 
 function restoreScroll(preserve: PreserveScroll): void {
   const apply = (): void => {
-    if (preserve.heading && toc.scrollToHeading(preserve.heading)) return;
+    let anchor = preserve.anchorKey ? findBlock(preserve.anchorKey) : null;
+    let follow = false;
+    if (!anchor && preserve.anchorIndex >= 0) {
+      anchor =
+        content.querySelectorAll<HTMLElement>(SCROLL_BLOCKS)[
+          preserve.anchorIndex
+        ] ?? null;
+      follow = true;
+    }
+    if (anchor) {
+      const height = window.innerHeight;
+      const anchorHeight = anchor.getBoundingClientRect().height;
+      const targetTop = follow
+        ? Math.max(
+            height * 0.25,
+            Math.min((height - anchorHeight) / 2, height * 0.75 - anchorHeight),
+          )
+        : preserve.anchorOffset;
+      window.scrollBy(0, anchor.getBoundingClientRect().top - targetTop);
+      return;
+    }
+
+    if (preserve.heading) {
+      const heading = document.getElementById(preserve.heading);
+      if (heading) {
+        window.scrollBy(
+          0,
+          heading.getBoundingClientRect().top - preserve.headingOffset,
+        );
+        return;
+      }
+      if (toc.scrollToHeading(preserve.heading)) return;
+    }
+
     const max = Math.max(
       0,
       document.documentElement.scrollHeight - window.innerHeight,
@@ -229,15 +473,23 @@ function scrollToHash(hash: string): void {
   }
 }
 
-function setCurrentHash(hash: string): void {
-  if (historyIndex >= 0) history[historyIndex].hash = hash;
-}
-
 function pushHistory(doc: DocumentData | null, hash: string): void {
   history.splice(historyIndex + 1);
   history.push({ doc, hash, scrollY: window.scrollY });
   if (history.length > 50) history.shift();
   historyIndex = history.length - 1;
+}
+
+function jumpToSection(hash: string): void {
+  if (!hash) return;
+  const currentHash = historyIndex >= 0 ? history[historyIndex].hash : "";
+  if (currentHash === hash) {
+    scrollToHash(hash);
+    return;
+  }
+  saveCurrentScroll();
+  scrollToHash(hash);
+  pushHistory(currentDoc, hash);
 }
 
 function saveCurrentScroll(): void {
@@ -288,9 +540,15 @@ Inside the viewer, press \`:\` and run \`open\`, or drop a Markdown file on the 
 | \`:\` | command bar |
 | \`r\` | reload |
 | \`q\` | quit |
+| \`Ctrl+j\` / \`Ctrl+k\` | back / forward |
 | \`?\` | help |
 
-Counts work like Vim: \`5j\`, \`3G\`.
+Counts work like Vim: \`5j\`, \`3G\`. Back and forward — including mouse side
+buttons — revisit files and section jumps. With the table of contents open,
+\`Tab\`/\`Shift+Tab\` or \`j\`/\`k\` select, and \`Enter\` jumps and closes it.
+In search, \`Tab\`/\`Shift+Tab\` cycle matches. In the command bar,
+\`↑\`/\`↓\` recall prefix-matching history and \`Tab\`/\`Shift+Tab\` cycle
+suggestions.
 
 ## Commands
 
@@ -305,8 +563,10 @@ Counts work like Vim: \`5j\`, \`3G\`.
 :quit               close this window
 \`\`\`
 
-The command bar completes commands, paths after \`open\`, themes after
-\`theme\`, and settings after \`set\`. Press \`Tab\` to accept a suggestion.
+The command bar fuzzy-finds up to three commands, paths, themes, or settings.
+\`Tab\`/\`Shift+Tab\` cycle suggestions and \`Enter\` accepts one; press
+\`Enter\` again to run. \`:open \` (or \`Tab\` from \`:open\`) lists recent
+files first.
 
 ## Security
 
@@ -360,6 +620,7 @@ async function displayDocument(
 
   const { ok } = renderContent(doc.content, doc);
   if (!ok) return;
+  rememberFile(doc.path);
 
   if (options.hash) {
     scrollToHash(options.hash);
@@ -385,9 +646,20 @@ async function displayDocument(
 function addWelcomeLogo(): void {
   const logo = document.createElement("img");
   logo.className = "welcome-logo";
-  logo.src = "/zorgon.svg";
+  logo.src = logoUrl;
   logo.alt = "Zorgon";
   content.prepend(logo);
+}
+
+function installFavicon(): void {
+  let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+  if (!link) {
+    link = document.createElement("link");
+    link.rel = "icon";
+    document.head.append(link);
+  }
+  link.type = "image/svg+xml";
+  link.href = logoUrl;
 }
 
 async function displayWelcome(options: DisplayOptions): Promise<void> {
@@ -398,7 +670,9 @@ async function displayWelcome(options: DisplayOptions): Promise<void> {
   if (!ok) return;
   addWelcomeLogo();
 
-  if (typeof options.scrollY === "number") {
+  if (options.hash) {
+    scrollToHash(options.hash);
+  } else if (typeof options.scrollY === "number") {
     window.scrollTo(0, options.scrollY);
   } else {
     window.scrollTo(0, 0);
@@ -468,9 +742,13 @@ function navigateHistory(delta: 1 | -1): void {
   historyIndex = next;
   const entry = history[next];
   if (entry.doc) {
+    if (currentDoc?.path && currentDoc.path === entry.doc.path) {
+      window.scrollTo(0, entry.scrollY);
+      updateStatus();
+      return;
+    }
     void displayDocument(entry.doc, {
       recordHistory: false,
-      hash: entry.hash,
       scrollY: entry.scrollY,
     });
   } else {
@@ -543,9 +821,7 @@ async function openLink(
   if (!href) return;
 
   if (href.startsWith("#")) {
-    const hash = href.slice(1);
-    scrollToHash(hash);
-    setCurrentHash(hash);
+    jumpToSection(href.slice(1));
     return;
   }
 
@@ -557,8 +833,7 @@ async function openLink(
     });
     switch (resolution.kind) {
       case "anchor":
-        scrollToHash(resolution.hash);
-        setCurrentHash(resolution.hash);
+        jumpToSection(resolution.hash);
         break;
       case "document": {
         if (!resolution.path) break;
@@ -641,6 +916,7 @@ function closeSearch(clear = false): void {
 }
 
 function openSearch(initial?: string): void {
+  closeCommand();
   const value = initial ?? search.getQuery();
   searchInput.value = value;
   searchBar.hidden = false;
@@ -653,6 +929,7 @@ function hideCommandSuggestions(): void {
   suggestionItems = [];
   suggestionIndex = 0;
   suggestionNavigated = false;
+  suggestionConfirmed = false;
   commandSuggestions.hidden = true;
   commandSuggestions.replaceChildren();
   commandInput.setAttribute("aria-expanded", "false");
@@ -669,19 +946,32 @@ function closeCommand(): void {
 }
 
 function openCommand(initial = ""): void {
+  if (!searchBar.hidden) closeSearch();
   commandInput.value = initial;
   commandBar.hidden = false;
   commandInput.focus();
   commandInput.select();
   suggestionIndex = 0;
   suggestionNavigated = false;
+  suggestionConfirmed = false;
   suggestionMode = "";
+  commandHistoryIndex = -1;
+  commandDraft = initial;
+  void refreshCommandHistory();
   void updateCommandSuggestions();
 }
 
 function toggleHelp(force?: boolean): void {
   const show = force ?? helpPanel.hidden;
   helpPanel.hidden = !show;
+}
+
+function isTabKey(event: KeyboardEvent): boolean {
+  return (
+    event.key === "Tab" ||
+    event.key === "ISO_Left_Tab" ||
+    event.code === "Tab"
+  );
 }
 
 function renderCommandSuggestions(): void {
@@ -712,7 +1002,14 @@ function renderCommandSuggestions(): void {
     detail.className = "command-suggestion-detail";
     detail.textContent = item.detail;
 
-    row.append(kind, label, detail);
+    row.append(kind, label);
+    if (item.argument) {
+      const argument = document.createElement("span");
+      argument.className = "command-suggestion-argument";
+      argument.textContent = item.argument;
+      row.append(argument);
+    }
+    row.append(detail);
     row.addEventListener("mousedown", (event) => event.preventDefault());
     row.addEventListener("click", () => applyCommandSuggestion(index));
     fragment.append(row);
@@ -727,17 +1024,30 @@ function renderCommandSuggestions(): void {
   );
   commandSuggestions
     .querySelector(".selected")
-    ?.scrollIntoView({ block: "nearest" });
+    ?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-function setCommandSuggestions(items: CompletionItem[]): void {
+function setCommandSuggestions(
+  items: CompletionItem[],
+  confirmed = false,
+): void {
   suggestionItems = items;
   suggestionIndex = 0;
   suggestionNavigated = false;
+  suggestionConfirmed = confirmed;
   renderCommandSuggestions();
 }
 
-async function updateCommandSuggestions(): Promise<void> {
+function mergeRecentPaths(paths: PathEntry[]): PathEntry[] {
+  const recents = recentPathEntries();
+  if (recents.length === 0) return paths;
+  const recentNames = new Set(recents.map((entry) => entry.name));
+  return [...recents, ...paths.filter((entry) => !recentNames.has(entry.name))];
+}
+
+async function updateCommandSuggestions(
+  confirmed = false,
+): Promise<void> {
   if (commandBar.hidden) return;
   window.clearTimeout(suggestionTimer);
 
@@ -750,24 +1060,32 @@ async function updateCommandSuggestions(): Promise<void> {
   const seq = ++suggestionSeq;
   const themeNames = themes.map((item) => item.name);
   if (query.mode !== "open") {
-    setCommandSuggestions(buildCompletions(query, themeNames));
+    setCommandSuggestions(
+      buildCompletions(query, themeNames),
+      confirmed,
+    );
     return;
   }
 
   const base = currentDoc?.dir ?? "";
-  if (!inTauri()) return;
-
   let paths: PathEntry[] = [];
-  try {
-    paths = await invoke<PathEntry[]>("complete_path", {
-      base,
-      token: query.token,
-    });
-  } catch (err) {
-    console.warn("zorgon: path completion failed", err);
+  if (inTauri()) {
+    try {
+      paths = await invoke<PathEntry[]>("complete_path", {
+        base,
+        token: query.token,
+      });
+    } catch (err) {
+      console.warn("zorgon: path completion failed", err);
+    }
   }
   if (seq !== suggestionSeq || commandBar.hidden) return;
-  setCommandSuggestions(buildCompletions(query, themeNames, paths));
+
+  const suggestions = query.token === "" ? mergeRecentPaths(paths) : paths;
+  setCommandSuggestions(
+    buildCompletions(query, themeNames, suggestions),
+    confirmed,
+  );
 }
 
 function refreshCommandSuggestions(): void {
@@ -797,8 +1115,11 @@ function applyCommandSuggestion(index: number): void {
   const value = commandInput.value.slice(0, start) + item.value;
   commandInput.value = value;
   commandInput.setSelectionRange(value.length, value.length);
+  commandHistoryIndex = -1;
+  commandDraft = value;
   suggestionNavigated = false;
-  void updateCommandSuggestions();
+  suggestionConfirmed = true;
+  void updateCommandSuggestions(true);
 }
 
 function runSearchWord(): void {
@@ -1066,9 +1387,33 @@ function handleAction(action: string, count: number): void {
       window.scrollBy(0, -page * times);
       break;
     case "top":
+      if (count > 0) {
+        const id = toc.headingAt(count - 1);
+        if (id) {
+          jumpToSection(id);
+          break;
+        }
+        window.scrollTo(
+          0,
+          document.documentElement.scrollHeight * Math.min(count / 10, 1),
+        );
+        break;
+      }
       window.scrollTo(0, 0);
       break;
     case "bottom":
+      if (count > 0) {
+        const id = toc.headingAt(count - 1);
+        if (id) {
+          jumpToSection(id);
+          break;
+        }
+        window.scrollTo(
+          0,
+          document.documentElement.scrollHeight * Math.min(count / 10, 1),
+        );
+        break;
+      }
       window.scrollTo(0, document.documentElement.scrollHeight);
       break;
     case "viewport_top":
@@ -1083,10 +1428,15 @@ function handleAction(action: string, count: number): void {
     case "prev_heading":
     case "next_heading": {
       const direction = action === "next_heading" ? 1 : -1;
-      const id = toc.nextHeading(direction);
-      if (id) {
+      let last: string | null = null;
+      for (let i = 0; i < times; i += 1) {
+        const id = toc.nextHeading(direction);
+        if (!id) break;
+        last = id;
         toc.scrollToHeading(id);
-        setCurrentHash(id);
+      }
+      if (last) {
+        jumpToSection(last);
       } else {
         window.scrollTo(
           0,
@@ -1099,11 +1449,16 @@ function handleAction(action: string, count: number): void {
       openSearch();
       break;
     case "search_next":
-      if (!search.next(1)) statusline.message("No search matches");
+    case "search_prev": {
+      const direction = action === "search_next" ? 1 : -1;
+      let moved = false;
+      for (let i = 0; i < times; i += 1) {
+        if (!search.next(direction)) break;
+        moved = true;
+      }
+      if (!moved) statusline.message("No search matches");
       break;
-    case "search_prev":
-      if (!search.next(-1)) statusline.message("No search matches");
-      break;
+    }
     case "search_word":
       runSearchWord();
       break;
@@ -1182,6 +1537,8 @@ function scheduleStatus(): void {
 }
 
 function handleContentClick(event: MouseEvent): void {
+  if (!searchBar.hidden) closeSearch();
+  if (!commandBar.hidden) closeCommand();
   const target = event.target as HTMLElement;
 
   const copyButton = target.closest<HTMLButtonElement>(".code-copy");
@@ -1259,6 +1616,12 @@ function setupStaticEvents(): void {
       event.preventDefault();
       event.stopPropagation();
       closeSearch();
+    } else if (isTabKey(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!search.next(event.shiftKey ? -1 : 1) && search.getQuery()) {
+        statusline.message("No search matches");
+      }
     } else if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -1268,36 +1631,38 @@ function setupStaticEvents(): void {
     }
   });
 
-  commandInput.addEventListener("input", refreshCommandSuggestions);
+  commandInput.addEventListener("input", () => {
+    commandHistoryIndex = -1;
+    commandDraft = commandInput.value;
+    refreshCommandSuggestions();
+  });
   commandInput.addEventListener("keydown", (event) => {
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      if (!commandSuggestions.hidden && suggestionItems.length > 0) {
+      if (recallCommand(event.key === "ArrowUp" ? -1 : 1)) {
         event.preventDefault();
         event.stopPropagation();
-        moveCommandSuggestion(event.key === "ArrowDown" ? 1 : -1);
         return;
       }
     }
-    if (event.key === "Tab") {
+    if (isTabKey(event)) {
       event.preventDefault();
       event.stopPropagation();
       if (!commandSuggestions.hidden && suggestionItems.length > 0) {
-        applyCommandSuggestion(suggestionIndex);
+        moveCommandSuggestion(event.shiftKey ? -1 : 1);
       }
       return;
     }
     if (event.key === "Enter") {
       event.preventDefault();
       event.stopPropagation();
-      if (
-        suggestionNavigated &&
-        !commandSuggestions.hidden &&
-        suggestionItems.length > 0
-      ) {
+      const menuOpen =
+        !commandSuggestions.hidden && suggestionItems.length > 0;
+      if (menuOpen && (suggestionNavigated || !suggestionConfirmed)) {
         applyCommandSuggestion(suggestionIndex);
         return;
       }
       const value = commandInput.value;
+      rememberCommand(value);
       closeCommand();
       void executeCommand(value);
     } else if (event.key === "Escape") {
@@ -1307,6 +1672,19 @@ function setupStaticEvents(): void {
     } else {
       event.stopPropagation();
     }
+  });
+
+  window.addEventListener("mousedown", (event) => {
+    if (event.button === 3 || event.button === 4) event.preventDefault();
+  });
+  window.addEventListener("mouseup", (event) => {
+    if (event.button === 3 || event.button === 4) {
+      event.preventDefault();
+      navigateHistory(event.button === 3 ? -1 : 1);
+    }
+  });
+  window.addEventListener("auxclick", (event) => {
+    if (event.button === 3 || event.button === 4) event.preventDefault();
   });
 
   window.addEventListener("scroll", scheduleStatus, { passive: true });
@@ -1336,6 +1714,11 @@ function setupStaticEvents(): void {
         toggleHelp(false);
         event.preventDefault();
       }
+      return;
+    }
+
+    if (!tocPanel.hidden && toc.handleKey(event)) {
+      event.preventDefault();
       return;
     }
 
@@ -1376,6 +1759,7 @@ let reloadTimer = 0;
 let searchDebounce = 0;
 
 async function init(): Promise<void> {
+  installFavicon();
   setupStaticEvents();
 
   let boot: Bootstrap | null = null;
@@ -1398,6 +1782,8 @@ async function init(): Promise<void> {
     diagramUrl = boot.diagramUrl;
     statusline.setVisible(config.ui.statusline);
   }
+
+  commandHistory = await loadPersistedCommandHistory();
 
   theme = findTheme(config.ui.theme, themes);
   applyTheme(theme);

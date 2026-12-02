@@ -102,6 +102,24 @@ describe("markdown pipeline", () => {
     expect(alert?.querySelector(".alert-title")?.textContent).toBe("Warning");
   });
 
+  it("renders Markdown images but not raw HTML images by default", () => {
+    const markdown = renderMarkdown(
+      "![Zorgon logo](packaging/zorgon.svg)",
+      config(),
+    );
+    const host = document.createElement("div");
+    host.innerHTML = sanitizeHtml(markdown.html, markdown.mathMarker);
+    expect(host.querySelector("img")?.getAttribute("src")).toBe(
+      "packaging/zorgon.svg",
+    );
+
+    const html = renderMarkdown(
+      '<p align="center"><img src="packaging/zorgon.svg"></p>',
+      config(),
+    );
+    expect(html.html).not.toContain("<img");
+  });
+
   it("disables task list checkboxes", () => {
     const result = renderMarkdown("- [x] done", config());
     const host = document.createElement("div");

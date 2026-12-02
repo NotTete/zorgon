@@ -10,13 +10,15 @@ export interface CompletionItem {
   /** Text inserted in place of the token being completed. */
   value: string;
   label: string;
+  /** Small gray argument placeholder for commands that take one. */
+  argument?: string;
   detail: string;
   kind: CompletionKind;
 }
 
 export interface CommandSpec {
   name: string;
-  usage: string;
+  argument?: string;
   description: string;
 }
 
@@ -49,62 +51,24 @@ export interface CompletionQuery {
   setting?: string;
 }
 
+export const MAX_COMPLETIONS = 3;
+
 const BOOLEAN_VALUES = ["true", "false"];
 
-export const COMMANDS: CommandSpec[] = [
-  {
-    name: "open",
-    usage: "open [path]",
-    description: "Open a file (dialog without a path)",
-  },
-  {
-    name: "reload",
-    usage: "reload",
-    description: "Re-read the file",
-  },
-  {
-    name: "zoom",
-    usage: "zoom PERCENT",
-    description: "Set the zoom percentage",
-  },
-  {
-    name: "search",
-    usage: "search [text]",
-    description: "Search the document",
-  },
-  {
-    name: "toc",
-    usage: "toc",
-    description: "Toggle the table of contents",
-  },
-  {
-    name: "theme",
-    usage: "theme NAME",
-    description: "Switch Base16 theme",
-  },
-  {
-    name: "set",
-    usage: "set KEY=VALUE",
-    description: "Change a setting at runtime",
-  },
-  {
-    name: "help",
-    usage: "help",
-    description: "Show the keyboard reference",
-  },
-  {
-    name: "version",
-    usage: "version",
-    description: "Show the Zorgon version",
-  },
-  {
-    name: "quit",
-    usage: "quit",
-    description: "Close this window",
-  },
+const COMMANDS: CommandSpec[] = [
+  { name: "open", argument: "path", description: "Open a file" },
+  { name: "theme", argument: "name", description: "Switch Base16 theme" },
+  { name: "set", argument: "key=value", description: "Change a setting at runtime" },
+  { name: "search", argument: "text", description: "Search the document" },
+  { name: "toc", description: "Toggle the table of contents" },
+  { name: "reload", description: "Re-read the file" },
+  { name: "help", description: "Show the keyboard reference" },
+  { name: "version", description: "Show the Zorgon version" },
+  { name: "zoom", argument: "percent", description: "Set zoom percentage" },
+  { name: "quit", description: "Close this window" },
 ];
 
-export const SETTINGS: SettingSpec[] = [
+const SETTINGS: SettingSpec[] = [
   { name: "theme", description: "Base16 theme or auto" },
   { name: "font_size", description: "Body font size in pixels" },
   { name: "mono_size", description: "Code font size in pixels" },
@@ -113,7 +77,11 @@ export const SETTINGS: SettingSpec[] = [
   { name: "font_family", description: "Body font family" },
   { name: "mono_font", description: "Monospace font family" },
   { name: "zoom", description: "Zoom percentage or factor" },
-  { name: "statusline", description: "Show the status line", values: BOOLEAN_VALUES },
+  {
+    name: "statusline",
+    description: "Show the status line",
+    values: BOOLEAN_VALUES,
+  },
   {
     name: "remote_images",
     description: "Remote image policy",
@@ -151,14 +119,48 @@ function themeNames(themes: string[]): string[] {
   return [...new Set(["auto", ...themes])];
 }
 
-function matchesPrefix(value: string, prefix: string): boolean {
-  return value.toLowerCase().startsWith(prefix.toLowerCase());
+/**
+ * Score a subsequence match. Higher is better; null means the query does not
+ * match. Consecutive characters and word boundaries are rewarded.
+ */
+export function fuzzyScore(query: string, target: string): number | null {
+  const wanted = query.toLowerCase();
+  const value = target.toLowerCase();
+  if (!wanted) return 0;
+
+  let score = 0;
+  let from = 0;
+  let previous = -2;
+  for (const char of wanted) {
+    const found = value.indexOf(char, from);
+    if (found < 0) return null;
+    score -= found - from;
+    if (found === previous + 1) score += 8;
+    if (found === 0 || /[/_.\- ]/.test(value[found - 1] ?? "")) score += 6;
+    previous = found;
+    from = found + 1;
+  }
+  return score - (value.length - wanted.length) * 0.1;
 }
 
-function matchesTheme(value: string, prefix: string): boolean {
-  const wanted = prefix.toLowerCase();
-  const name = value.toLowerCase();
-  return name.startsWith(wanted) || name.replace(/^base16-/, "").startsWith(wanted);
+function ranked<T>(
+  items: T[],
+  query: string,
+  target: (item: T) => string,
+): T[] {
+  if (!query) return items;
+  return items
+    .map((item) => ({ item, score: fuzzyScore(query, target(item)) }))
+    .filter(
+      (entry): entry is { item: T; score: number } => entry.score !== null,
+    )
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        target(a.item).length - target(b.item).length ||
+        target(a.item).localeCompare(target(b.item)),
+    )
+    .map((entry) => entry.item);
 }
 
 /**
@@ -209,19 +211,20 @@ export function parseCompletionInput(input: string): CompletionQuery {
 }
 
 function commandItems(token: string): CompletionItem[] {
-  return COMMANDS.filter((command) => matchesPrefix(command.name, token)).map(
-    (command) => ({
+  return ranked(COMMANDS, token, (command) => command.name)
+    .slice(0, MAX_COMPLETIONS)
+    .map((command) => ({
       value: `${command.name} `,
-      label: `:${command.usage}`,
+      label: `:${command.name}`,
+      argument: command.argument,
       detail: command.description,
-      kind: "command",
-    }),
-  );
+      kind: "command" as const,
+    }));
 }
 
 function themeItems(token: string, themes: string[]): CompletionItem[] {
-  return themeNames(themes)
-    .filter((name) => matchesTheme(name, token))
+  return ranked(themeNames(themes), token, (name) => name)
+    .slice(0, MAX_COMPLETIONS)
     .map((name) => ({
       value: name,
       label: name,
@@ -229,19 +232,19 @@ function themeItems(token: string, themes: string[]): CompletionItem[] {
         name === "auto"
           ? "Follow the system light/dark preference"
           : "Base16 theme",
-      kind: "theme",
+      kind: "theme" as const,
     }));
 }
 
 function settingItems(token: string): CompletionItem[] {
-  return SETTINGS.filter((setting) => matchesPrefix(setting.name, token)).map(
-    (setting) => ({
+  return ranked(SETTINGS, token, (setting) => setting.name)
+    .slice(0, MAX_COMPLETIONS)
+    .map((setting) => ({
       value: `${setting.name}=`,
       label: setting.name,
       detail: setting.description,
-      kind: "setting",
-    }),
-  );
+      kind: "setting" as const,
+    }));
 }
 
 function valueItems(query: CompletionQuery, themes: string[]): CompletionItem[] {
@@ -252,27 +255,27 @@ function valueItems(query: CompletionQuery, themes: string[]): CompletionItem[] 
   const values =
     query.setting === "theme" ? themeNames(themes) : (setting.values ?? []);
 
-  return values
-    .filter((value) =>
-      query.setting === "theme"
-        ? matchesTheme(value, query.token)
-        : matchesPrefix(value, query.token),
-    )
+  return ranked(values, query.token, (value) => value)
+    .slice(0, MAX_COMPLETIONS)
     .map((value) => ({
       value,
       label: value,
       detail: setting.description,
-      kind: "value",
+      kind: "value" as const,
     }));
 }
 
-function fileItems(paths: PathEntry[]): CompletionItem[] {
-  return paths.map((entry) => ({
-    value: entry.replacement,
-    label: entry.directory ? `${entry.name}/` : entry.name,
-    detail: entry.directory ? "Directory" : "File",
-    kind: entry.directory ? "directory" : "file",
-  }));
+function fileItems(paths: PathEntry[], token: string): CompletionItem[] {
+  const slash = token.lastIndexOf("/");
+  const query = slash >= 0 ? token.slice(slash + 1) : token;
+  return ranked(paths, query, (entry) => entry.name)
+    .slice(0, MAX_COMPLETIONS)
+    .map((entry) => ({
+      value: entry.replacement,
+      label: entry.directory ? `${entry.name}/` : entry.name,
+      detail: entry.directory ? "Directory" : "File",
+      kind: entry.directory ? ("directory" as const) : ("file" as const),
+    }));
 }
 
 export function buildCompletions(
@@ -286,12 +289,51 @@ export function buildCompletions(
     case "theme":
       return themeItems(query.token, themes);
     case "open":
-      return fileItems(paths);
+      return fileItems(paths, query.token);
     case "setting":
       return settingItems(query.token);
     case "value":
       return valueItems(query, themes);
     case "none":
       return [];
+  }
+}
+
+/**
+ * Whether the command line can run as-is. Incomplete lines make Enter accept
+ * the highlighted completion instead.
+ */
+export function isCompletionComplete(
+  query: CompletionQuery,
+  themes: string[] = [],
+  paths: PathEntry[] = [],
+): boolean {
+  switch (query.mode) {
+    case "command":
+      return (
+        query.token === "q" ||
+        COMMANDS.some((command) => command.name === query.token)
+      );
+    case "theme":
+      return query.token === "" || themeNames(themes).includes(query.token);
+    case "open":
+      return (
+        query.token === "" ||
+        paths.some(
+          (entry) => !entry.directory && entry.replacement === query.token,
+        )
+      );
+    case "setting":
+      return false;
+    case "value": {
+      if (!query.setting) return true;
+      const setting = SETTINGS.find((item) => item.name === query.setting);
+      if (!setting) return true;
+      const values =
+        query.setting === "theme" ? themeNames(themes) : (setting.values ?? []);
+      return values.length === 0 || values.includes(query.token);
+    }
+    case "none":
+      return true;
   }
 }

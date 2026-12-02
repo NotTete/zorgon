@@ -3,7 +3,6 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" type="image/svg+xml" href="/zorgon.svg" />
     <title>Zorgon</title>
   </head>
   <body>
@@ -69,18 +68,18 @@
           <span><kbd>/</kbd></span><span>search</span>
           <span><kbd>n</kbd>/<kbd>N</kbd></span><span>next / previous match</span>
           <span><kbd>*</kbd></span><span>search selection</span>
-          <span><kbd>Tab</kbd></span><span>table of contents</span>
+          <span><kbd>Tab</kbd></span><span>table of contents; then <kbd>Tab</kbd>/<kbd>Shift+Tab</kbd> and <kbd>Enter</kbd></span>
           <span><kbd>:</kbd></span><span>command</span>
           <span><kbd>r</kbd></span><span>reload</span>
           <span><kbd>gx</kbd></span><span>open link under mouse</span>
           <span><kbd>yy</kbd></span><span>copy selection / code block</span>
           <span><kbd>+</kbd>/<kbd>-</kbd>/<kbd>0</kbd></span><span>zoom in / out / reset</span>
-          <span><kbd>Ctrl+o</kbd>/<kbd>Ctrl+i</kbd></span><span>back / forward</span>
+          <span><kbd>Ctrl+j</kbd>/<kbd>Ctrl+k</kbd></span><span>back / forward</span>
           <span><kbd>q</kbd></span><span>quit</span>
           <span><kbd>?</kbd></span><span>this help</span>
           <span><kbd>Esc</kbd></span><span>close overlay</span>
         </div>
-        <p class="help-note">Counts work like Vim: <kbd>5j</kbd>, <kbd>3G</kbd>. Press <kbd>Esc</kbd> or <kbd>?</kbd> to close.</p>
+        <p class="help-note">Counts work like Vim: <kbd>5j</kbd>, <kbd>3G</kbd>. In the table of contents, <kbd>Enter</kbd> jumps and closes the panel. In search, <kbd>Tab</kbd>/<kbd>Shift+Tab</kbd> cycle matches. In the command bar, <kbd>↑</kbd>/<kbd>↓</kbd> recall prefix-matching history, <kbd>Tab</kbd>/<kbd>Shift+Tab</kbd> cycle suggestions, and <kbd>Enter</kbd> confirms then runs. History covers files and sections; mouse side buttons also move back and forward. Press <kbd>Esc</kbd> or <kbd>?</kbd> to close.</p>
       </div>
 
       <div id="lightbox" class="lightbox" hidden>

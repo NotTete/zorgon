@@ -26,9 +26,11 @@ use watcher::WatcherRegistry;
 
 const MAX_THEME_BYTES: u64 = 256 * 1024;
 const MAX_USER_THEMES: usize = 100;
-const MAX_PATH_COMPLETIONS: usize = 64;
+const MAX_PATH_COMPLETIONS: usize = 256;
 const MAX_PATH_SCAN: usize = 4096;
 const MAX_COMPLETION_TOKEN: usize = 4096;
+const MAX_COMMAND_HISTORY: usize = 1000;
+const MAX_COMMAND_LENGTH: usize = 4096;
 
 #[derive(Debug, Clone, Default)]
 struct Initial {
@@ -296,6 +298,25 @@ struct PathCompletion {
     directory: bool,
 }
 
+fn fuzzy_subsequence(needle: &str, haystack: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let needle = needle.to_lowercase();
+    let haystack = haystack.to_lowercase();
+    let mut chars = haystack.chars();
+    for wanted in needle.chars() {
+        loop {
+            match chars.next() {
+                Some(candidate) if candidate == wanted => break,
+                Some(_) => continue,
+                None => return false,
+            }
+        }
+    }
+    true
+}
+
 fn complete_path_entries(base: &str, token: &str) -> Vec<PathCompletion> {
     if token.len() > MAX_COMPLETION_TOKEN {
         return Vec::new();
@@ -337,14 +358,13 @@ fn complete_path_entries(base: &str, token: &str) -> Vec<PathCompletion> {
         return Vec::new();
     };
 
-    let prefix = name_prefix.to_lowercase();
     let mut entries = Vec::new();
     for entry in read_dir.flatten().take(MAX_PATH_SCAN) {
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.is_empty() || !name.to_lowercase().starts_with(&prefix) {
-            continue;
-        }
-        if name.starts_with('.') && !name_prefix.starts_with('.') {
+        if name.is_empty()
+            || !fuzzy_subsequence(name_prefix, &name)
+            || (name.starts_with('.') && !name_prefix.starts_with('.'))
+        {
             continue;
         }
         let Ok(meta) = entry.metadata() else {
@@ -374,6 +394,57 @@ fn complete_path_entries(base: &str, token: &str) -> Vec<PathCompletion> {
 #[tauri::command]
 fn complete_path(base: String, token: String) -> Vec<PathCompletion> {
     complete_path_entries(&base, &token)
+}
+
+fn command_history_path() -> PathBuf {
+    config::config_dir().join("command-history")
+}
+
+fn load_command_history_file(path: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut history: Vec<String> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect();
+    if history.len() > MAX_COMMAND_HISTORY {
+        history.drain(..history.len() - MAX_COMMAND_HISTORY);
+    }
+    history
+}
+
+fn append_command_history_file(path: &Path, command: &str) -> Result<(), String> {
+    let command = command.trim();
+    if command.is_empty() {
+        return Ok(());
+    }
+    if command.len() > MAX_COMMAND_LENGTH || command.contains('\n') || command.contains('\r') {
+        return Err("Invalid command history entry".into());
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Could not create config directory: {e}"))?;
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|e| format!("Could not open command history: {e}"))?;
+    use std::io::Write;
+    writeln!(file, "{command}").map_err(|e| format!("Could not write command history: {e}"))
+}
+
+#[tauri::command]
+fn load_command_history() -> Vec<String> {
+    load_command_history_file(&command_history_path())
+}
+
+#[tauri::command]
+fn append_command_history(command: String) -> Result<(), String> {
+    append_command_history_file(&command_history_path(), &command)
 }
 
 #[tauri::command]
@@ -567,6 +638,8 @@ pub fn run() {
             bootstrap,
             read_document,
             complete_path,
+            load_command_history,
+            append_command_history,
             set_watch,
             render_graphviz,
             resolve_link,
@@ -624,6 +697,10 @@ mod tests {
         assert_eq!(entries[0].replacement, "README.md");
         assert!(!entries[0].directory);
 
+        let entries = complete_path_entries(&base, "rme");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].name, "README.md");
+
         let entries = complete_path_entries(&base, "");
         assert_eq!(entries[0].name, "docs");
         assert!(entries[0].directory);
@@ -646,12 +723,31 @@ mod tests {
         let entries = complete_path_entries(&base, "docs/g");
         assert_eq!(entries[0].replacement, "docs/guide.md");
 
+        let entries = complete_path_entries(&base, "docs/gd");
+        assert_eq!(entries[0].replacement, "docs/guide.md");
+
         let token = format!("{}/docs/g", dir.path().display());
         let entries = complete_path_entries(&base, &token);
         assert_eq!(
             entries[0].replacement,
             format!("{}/docs/guide.md", dir.path().display())
         );
+    }
+
+    #[test]
+    fn command_history_round_trips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("command-history");
+        assert!(load_command_history_file(&path).is_empty());
+
+        append_command_history_file(&path, "open README.md").unwrap();
+        append_command_history_file(&path, "theme base16-nord").unwrap();
+        assert_eq!(
+            load_command_history_file(&path),
+            vec!["open README.md", "theme base16-nord"]
+        );
+
+        assert!(append_command_history_file(&path, "bad\ncommand").is_err());
     }
 
     #[test]

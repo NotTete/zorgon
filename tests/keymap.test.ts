@@ -23,6 +23,12 @@ describe("keymap", () => {
 
     keymap.handle(press("d", { ctrlKey: true }));
     expect(actions.at(-1)).toEqual(["half_page_down", 0]);
+
+    keymap.handle(press("j", { ctrlKey: true }));
+    expect(actions.at(-1)).toEqual(["history_back", 0]);
+
+    keymap.handle(press("k", { ctrlKey: true }));
+    expect(actions.at(-1)).toEqual(["history_forward", 0]);
   });
 
   it("uses configured bindings instead of defaults", () => {

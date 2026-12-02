@@ -13,6 +13,8 @@ export class Toc {
   private headings: HTMLElement[] = [];
   private items = new Map<string, HTMLLIElement>();
   private active: string | null = null;
+  private selected: string | null = null;
+  private count = "";
 
   constructor(options: TocOptions) {
     this.content = options.content;
@@ -25,13 +27,18 @@ export class Toc {
       if (!link) return;
       event.preventDefault();
       const id = link.dataset.headingId;
-      if (id) this.onNavigate(id);
+      if (id) {
+        this.select(id, false);
+        this.onNavigate(id);
+      }
     });
   }
 
   build(): void {
     this.nav.replaceChildren();
     this.items.clear();
+    this.selected = null;
+    this.count = "";
     this.headings = [...this.content.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")].filter(
       (heading) => Boolean(heading.id),
     );
@@ -59,6 +66,9 @@ export class Toc {
     }
     this.nav.append(list);
     this.updateActive();
+    if (this.isOpen()) {
+      this.select(this.active ?? this.headings[0]?.id ?? null, false);
+    }
   }
 
   toggle(force?: boolean): boolean {
@@ -68,7 +78,12 @@ export class Toc {
       return false;
     }
     this.panel.hidden = !open;
-    if (open) this.updateActive();
+    if (open) {
+      this.updateActive();
+      this.select(this.active ?? this.headings[0]?.id ?? null);
+    } else {
+      this.count = "";
+    }
     return open;
   }
 
@@ -107,6 +122,102 @@ export class Toc {
     return this.active;
   }
 
+  headingAt(index: number): string | null {
+    return this.headings[index]?.id ?? null;
+  }
+
+  selectedId(): string | null {
+    return this.selected;
+  }
+
+  select(id: string | null, reveal = true): void {
+    if (!id || !this.items.has(id)) return;
+    if (this.selected) {
+      this.items.get(this.selected)?.classList.remove("selected");
+    }
+    this.selected = id;
+    const item = this.items.get(id);
+    item?.classList.add("selected");
+    if (reveal) this.reveal(item);
+  }
+
+  moveSelected(delta: 1 | -1): string | null {
+    const ids = this.headings.map((heading) => heading.id);
+    if (ids.length === 0) return null;
+    const index = this.selected ? ids.indexOf(this.selected) : -1;
+    const next =
+      index < 0
+        ? delta > 0
+          ? 0
+          : ids.length - 1
+        : (index + delta + ids.length) % ids.length;
+    this.select(ids[next]);
+    return ids[next];
+  }
+
+  handleKey(event: KeyboardEvent): boolean {
+    if (event.ctrlKey || event.altKey || event.metaKey) return false;
+    if (/^[0-9]$/.test(event.key)) {
+      this.count += event.key;
+      return true;
+    }
+
+    const times = Math.min(
+      100,
+      Math.max(1, Number.parseInt(this.count || "1", 10)),
+    );
+    const reset = (): void => {
+      this.count = "";
+    };
+    const isTab =
+      event.key === "Tab" ||
+      event.key === "ISO_Left_Tab" ||
+      event.code === "Tab";
+
+    if (isTab) {
+      for (let i = 0; i < times; i += 1) {
+        this.moveSelected(event.shiftKey ? -1 : 1);
+      }
+      reset();
+      return true;
+    }
+
+    switch (event.key) {
+      case "j":
+      case "ArrowDown":
+        for (let i = 0; i < times; i += 1) this.moveSelected(1);
+        reset();
+        return true;
+      case "k":
+      case "ArrowUp":
+        for (let i = 0; i < times; i += 1) this.moveSelected(-1);
+        reset();
+        return true;
+      case "Enter": {
+        const id = this.selectedId();
+        if (id) {
+          this.onNavigate(id);
+          this.toggle(false);
+        }
+        reset();
+        return true;
+      }
+      default:
+        reset();
+        return false;
+    }
+  }
+
+  private reveal(item?: HTMLLIElement): void {
+    if (!item) return;
+    const navRect = this.nav.getBoundingClientRect();
+    const itemRect = item.getBoundingClientRect();
+    if (itemRect.top < navRect.top || itemRect.bottom > navRect.bottom) {
+      this.nav.scrollTop +=
+        itemRect.top - navRect.top - navRect.height / 2 + itemRect.height / 2;
+    }
+  }
+
   nearestHeadingId(): string | null {
     if (this.headings.length === 0) return null;
     const target = window.scrollY + 100;
@@ -131,7 +242,7 @@ export class Toc {
 
   nextHeading(direction: 1 | -1): string | null {
     if (this.headings.length === 0) return null;
-    const y = window.scrollY + 120;
+    const y = window.scrollY + 16;
     if (direction > 0) {
       for (const heading of this.headings) {
         if (heading.offsetTop > y + 2) return heading.id;
