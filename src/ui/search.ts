@@ -13,6 +13,7 @@ export class Search {
   private hits: HTMLElement[] = [];
   private index = -1;
   private token = 0;
+  private scrollToken = 0;
   private onChange: (state: SearchState) => void;
 
   constructor(root: HTMLElement, onChange: (state: SearchState) => void) {
@@ -50,6 +51,7 @@ export class Search {
 
   private rebuild(jump: boolean): void {
     const token = ++this.token;
+    this.scrollToken += 1;
     this.marker.unmark({
       done: () => {
         if (token !== this.token) return;
@@ -86,6 +88,7 @@ export class Search {
   clear(): void {
     this.query = "";
     this.token += 1;
+    this.scrollToken += 1;
     this.marker.unmark();
     this.hits = [];
     this.index = -1;
@@ -112,9 +115,30 @@ export class Search {
   }
 
   private scrollToCurrent(): void {
-    this.hits[this.index]?.scrollIntoView({
-      block: "center",
-      behavior: "smooth",
-    });
+    const hit = this.hits[this.index];
+    if (!hit) return;
+    const index = this.index;
+    const token = ++this.scrollToken;
+    const align = (): void => {
+      if (
+        token !== this.scrollToken ||
+        this.index !== index ||
+        !hit.isConnected
+      ) {
+        return;
+      }
+      hit.scrollIntoView({ block: "center", behavior: "auto" });
+    };
+    // Jump immediately, then correct while off-screen code blocks above the
+    // match are laid out. This gives instant search feedback instead of a long
+    // smooth animation through the whole document.
+    align();
+    requestAnimationFrame(align);
+    window.setTimeout(align, 150);
+    window.setTimeout(align, 400);
+  }
+
+  cancelPendingScroll(): void {
+    this.scrollToken += 1;
   }
 }

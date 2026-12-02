@@ -288,6 +288,41 @@ fn read_document(state: State<'_, AppState>, path: String) -> Result<Document, S
     Ok(doc)
 }
 
+/// Read a document for speculative preloading without granting its directory
+/// access yet. Opening it for real still goes through `read_document`, which
+/// adds the directory to the open-root set.
+#[tauri::command]
+fn peek_document(state: State<'_, AppState>, path: String) -> Result<Document, String> {
+    document::read_document(Path::new(&path), state.config.security.max_document_bytes)
+}
+
+/// Cheap metadata check used before re-reading a cached page.
+#[tauri::command]
+fn document_info(path: String) -> Result<document::DocumentInfo, String> {
+    document::info(Path::new(&path))
+}
+
+/// Grant a document's directory access without re-reading its contents. Used
+/// when a prefetched page is shown so its images and relative links resolve
+/// before the background freshness check finishes.
+#[tauri::command]
+fn authorize_document(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    let canonical = security::canonicalize(Path::new(&path))?;
+    let meta = std::fs::metadata(&canonical)
+        .map_err(|e| format!("Cannot read {}: {e}", canonical.display()))?;
+    if !meta.is_file() {
+        return Err(format!("Not a regular file: {}", canonical.display()));
+    }
+    if let Some(dir) = canonical.parent() {
+        if let Ok(canonical_dir) = PathBuf::from(dir).canonicalize() {
+            if let Ok(mut dirs) = state.open_dirs.lock() {
+                dirs.insert(canonical_dir);
+            }
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PathCompletion {
@@ -637,6 +672,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             bootstrap,
             read_document,
+            peek_document,
+            document_info,
+            authorize_document,
             complete_path,
             load_command_history,
             append_command_history,

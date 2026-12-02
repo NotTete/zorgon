@@ -1,4 +1,5 @@
 import katex from "katex";
+import "katex/dist/katex.min.css";
 import type MarkdownIt from "markdown-it";
 
 const MAX_TEX_BYTES = 20_000;

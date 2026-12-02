@@ -10,7 +10,7 @@ function config(): Config {
 }
 
 describe("markdown pipeline", () => {
-  it("renders GFM tables, task lists, strikethrough and footnotes", () => {
+  it("renders GFM tables, task lists, strikethrough and footnotes", async () => {
     const source = [
       "| a | b |",
       "|---|---|",
@@ -23,28 +23,28 @@ describe("markdown pipeline", () => {
       "",
       "[^1]: note",
     ].join("\n");
-    const result = renderMarkdown(source, config());
+    const result = await renderMarkdown(source, config());
     expect(result.html).toContain("<table>");
     expect(result.html).toContain("task-list-item");
     expect(result.html).toContain("<s>gone</s>");
     expect(result.html).toContain("footnote-ref");
   });
 
-  it("creates stable unique heading anchors", () => {
-    const result = renderMarkdown("# Same\n\n# Same\n\n## Héllo, world!", config());
+  it("creates stable unique heading anchors", async () => {
+    const result = await renderMarkdown("# Same\n\n# Same\n\n## Héllo, world!", config());
     expect(result.html).toContain('id="same"');
     expect(result.html).toContain('id="same-2"');
     expect(result.html).toContain('id="hello-world"');
   });
 
-  it("renders inline and block math with KaTeX and a marker", () => {
-    const result = renderMarkdown("Inline $x^2$ and block:\n\n$$\n\\int_0^1 x dx\n$$\n", config());
+  it("renders inline and block math with KaTeX and a marker", async () => {
+    const result = await renderMarkdown("Inline $x^2$ and block:\n\n$$\n\\int_0^1 x dx\n$$\n", config());
     expect(result.html).toContain("katex");
     expect(result.html).toContain(`data-mv-math="${result.mathMarker}"`);
     expect(result.mathMarker).toMatch(/^[0-9a-f]{32}$/);
   });
 
-  it("extracts mermaid and graphviz diagrams", () => {
+  it("extracts mermaid and graphviz diagrams", async () => {
     const source = [
       "```mermaid",
       "flowchart TD",
@@ -55,7 +55,7 @@ describe("markdown pipeline", () => {
       "digraph { a -> b }",
       "```",
     ].join("\n");
-    const result = renderMarkdown(source, config());
+    const result = await renderMarkdown(source, config());
     expect(result.diagrams).toHaveLength(2);
     expect(result.diagrams[0].kind).toBe("mermaid");
     expect(result.diagrams[1].kind).toBe("graphviz");
@@ -63,10 +63,10 @@ describe("markdown pipeline", () => {
     expect(result.html).toContain('data-kind="graphviz"');
   });
 
-  it("enforces the diagram limit", () => {
+  it("enforces the diagram limit", async () => {
     const cfg = config();
     cfg.security.max_diagrams = 1;
-    const result = renderMarkdown(
+    const result = await renderMarkdown(
       "```mermaid\nflowchart TD\n A-->B\n```\n\n```mermaid\nflowchart LR\n C-->D\n```",
       cfg,
     );
@@ -75,25 +75,25 @@ describe("markdown pipeline", () => {
     expect(result.html).toContain("Diagram limit reached");
   });
 
-  it("removes frontmatter or displays it as a table/code", () => {
+  it("removes frontmatter or displays it as a table/code", async () => {
     const source = "---\ntitle: Hello\ntags:\n  - a\n---\n\n# Body";
-    const hide = renderMarkdown(source, config());
+    const hide = await renderMarkdown(source, config());
     expect(hide.html).not.toContain("title: Hello");
     expect(hide.html).toContain("<h1");
 
     const cfg = config();
     cfg.markdown.frontmatter = "table";
-    const table = renderMarkdown(source, cfg);
+    const table = await renderMarkdown(source, cfg);
     expect(table.html).toContain("frontmatter-table");
     expect(table.html).toContain("Hello");
 
     cfg.markdown.frontmatter = "code";
-    const code = renderMarkdown(source, cfg);
+    const code = await renderMarkdown(source, cfg);
     expect(code.html).toContain("frontmatter-source");
   });
 
-  it("renders GitHub alerts as styled blockquotes after enhancement", () => {
-    const result = renderMarkdown("> [!WARNING]\n> Be careful", config());
+  it("renders GitHub alerts as styled blockquotes after enhancement", async () => {
+    const result = await renderMarkdown("> [!WARNING]\n> Be careful", config());
     const host = document.createElement("div");
     host.innerHTML = sanitizeHtml(result.html, result.mathMarker);
     enhanceAlerts(host);
@@ -102,8 +102,8 @@ describe("markdown pipeline", () => {
     expect(alert?.querySelector(".alert-title")?.textContent).toBe("Warning");
   });
 
-  it("escapes raw document HTML when raw HTML is disabled", () => {
-    const result = renderMarkdown(
+  it("escapes raw document HTML when raw HTML is disabled", async () => {
+    const result = await renderMarkdown(
       '<script>alert(1)</script>\n\n<div onclick="x()">text</div>',
       config(),
     );
@@ -112,8 +112,8 @@ describe("markdown pipeline", () => {
     expect(result.html).toContain("&lt;script&gt;");
   });
 
-  it("renders Markdown images but not raw HTML images by default", () => {
-    const markdown = renderMarkdown(
+  it("renders Markdown images but not raw HTML images by default", async () => {
+    const markdown = await renderMarkdown(
       "![Zorgon logo](packaging/zorgon.svg)",
       config(),
     );
@@ -123,25 +123,25 @@ describe("markdown pipeline", () => {
       "packaging/zorgon.svg",
     );
 
-    const html = renderMarkdown(
+    const html = await renderMarkdown(
       '<p align="center"><img src="packaging/zorgon.svg"></p>',
       config(),
     );
     expect(html.html).not.toContain("<img");
   });
 
-  it("disables task list checkboxes", () => {
-    const result = renderMarkdown("- [x] done", config());
+  it("disables task list checkboxes", async () => {
+    const result = await renderMarkdown("- [x] done", config());
     const host = document.createElement("div");
     host.innerHTML = sanitizeHtml(result.html, result.mathMarker);
     enhanceTaskLists(host);
     expect(host.querySelector<HTMLInputElement>("input")?.disabled).toBe(true);
   });
 
-  it("does not render diagrams when disabled", () => {
+  it("does not render diagrams when disabled", async () => {
     const cfg = config();
     cfg.markdown.mermaid = false;
-    const result = renderMarkdown("```mermaid\nflowchart TD\n A-->B\n```", cfg);
+    const result = await renderMarkdown("```mermaid\nflowchart TD\n A-->B\n```", cfg);
     expect(result.diagrams).toHaveLength(0);
     expect(result.html).toContain("<pre");
   });

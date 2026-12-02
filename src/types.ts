@@ -50,6 +50,11 @@ export interface DocumentData {
   fromStdin: boolean;
 }
 
+export interface DocumentInfo {
+  modified: number | null;
+  size: number;
+}
+
 export interface ThemeFile {
   name: string;
   content: string;

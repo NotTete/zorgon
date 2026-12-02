@@ -93,6 +93,21 @@ body {
   margin-top: 0;
 }
 
+/* Let the browser skip layout and paint for off-screen code blocks and tables.
+   Text blocks stay fully laid out so heading positions, the table of contents,
+   live-reload anchoring and search scrolling remain exact. */
+.markdown-body > pre,
+.markdown-body > table {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 8em;
+}
+
+/* WebKit can fail to paint SVG text inside content-visibility subtrees, and
+   diagrams are already rendered lazily with an IntersectionObserver. */
+.markdown-body > .diagram {
+  content-visibility: visible;
+}
+
 .welcome-logo {
   display: block;
   width: 132px;

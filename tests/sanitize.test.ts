@@ -5,7 +5,7 @@ import { defaultConfig } from "../src/defaults";
 import { builtinThemes } from "../src/themes";
 
 describe("HTML sanitizer", () => {
-  it("removes scripts, event handlers and javascript: links", () => {
+  it("removes scripts, event handlers and javascript: links", async () => {
     const html =
       '<p>ok</p><script>alert(1)</script><img src="x" onerror="alert(2)"><a href="javascript:alert(3)">bad</a>';
     const clean = sanitizeHtml(html, "marker");
@@ -15,21 +15,21 @@ describe("HTML sanitizer", () => {
     expect(clean).toContain("<p>ok</p>");
   });
 
-  it("strips document CSS but keeps KaTeX layout styles", () => {
+  it("strips document CSS but keeps KaTeX layout styles", async () => {
     const spoof = sanitizeHtml(
       '<span class="katex" style="background:url(https://tracker/x)">x</span>',
       "marker",
     );
     expect(spoof).not.toContain("style=");
 
-    const result = renderMarkdown("$$x^2$$", structuredClone(defaultConfig));
+    const result = await renderMarkdown("$$x^2$$", structuredClone(defaultConfig));
     const math = sanitizeHtml(result.html, result.mathMarker);
     expect(math).toContain("katex");
     expect(math).toContain("style=");
     expect(math).toContain(`data-mv-math="${result.mathMarker}"`);
   });
 
-  it("blocks embedded frames and forms", () => {
+  it("blocks embedded frames and forms", async () => {
     const clean = sanitizeHtml(
       '<iframe src="https://x"></iframe><form action="https://x"><input></form><object data="x"></object>',
       "marker",
@@ -41,7 +41,7 @@ describe("HTML sanitizer", () => {
 });
 
 describe("SVG sanitizer", () => {
-  it("removes scripts, events, external references and foreignObject", () => {
+  it("removes scripts, events, external references and foreignObject", async () => {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)">
       <script>alert(2)</script>
       <foreignObject><div>x</div></foreignObject>
@@ -61,11 +61,11 @@ describe("SVG sanitizer", () => {
     expect(clean).not.toContain("style=");
   });
 
-  it("rejects non-SVG input", () => {
+  it("rejects non-SVG input", async () => {
     expect(sanitizeSvg("<html><body>x</body></html>")).toBe("");
   });
 
-  it("adds a scoped, theme-derived stylesheet for Mermaid output", () => {
+  it("adds a scoped, theme-derived stylesheet for Mermaid output", async () => {
     const theme = builtinThemes.find((t) => t.name === "base16-gruvbox-dark-hard")!;
     const svg = sanitizeSvg(
       '<svg xmlns="http://www.w3.org/2000/svg"><g class="node"><rect width="10" height="10"/><text>A</text></g></svg>',

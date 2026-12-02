@@ -4,8 +4,6 @@ import deflist from "markdown-it-deflist";
 import { full as emoji } from "markdown-it-emoji";
 import footnote from "markdown-it-footnote";
 import taskLists from "markdown-it-task-lists";
-import hljs from "highlight.js/lib/common";
-import { load as loadYaml } from "js-yaml";
 
 import type {
   Config,
@@ -15,7 +13,6 @@ import type {
   RenderResult,
 } from "../types";
 import { escapeHtml, randomMarker } from "../util";
-import { mathPlugin } from "./math";
 
 interface RenderEnv {
   diagrams: DiagramSpec[];
@@ -77,7 +74,10 @@ function formatFrontmatterValue(value: unknown): string {
   }
 }
 
-function renderFrontmatter(raw: string, mode: FrontmatterMode): string {
+async function renderFrontmatter(
+  raw: string,
+  mode: FrontmatterMode,
+): Promise<string> {
   if (mode === "hide") return "";
   const code = `<pre class="frontmatter-source"><code>${escapeHtml(raw)}</code></pre>`;
   if (mode === "code") return code;
@@ -85,6 +85,7 @@ function renderFrontmatter(raw: string, mode: FrontmatterMode): string {
     return `<div class="frontmatter-error">Frontmatter is too large to display as a table.</div>${code}`;
   }
   try {
+    const { load: loadYaml } = await import("js-yaml");
     const parsed = loadYaml(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return code;
@@ -103,24 +104,6 @@ function renderFrontmatter(raw: string, mode: FrontmatterMode): string {
       String(err),
     )}</div>${code}`;
   }
-}
-
-function highlightCode(code: string, language: string): string {
-  const lang = language.toLowerCase();
-  if (lang && hljs.getLanguage(lang)) {
-    try {
-      const highlighted = hljs.highlight(code, {
-        language: lang,
-        ignoreIllegals: true,
-      }).value;
-      return `<pre class="hljs"><code class="hljs language-${escapeHtml(
-        lang,
-      )}">${highlighted}</code></pre>`;
-    } catch {
-      // fall through to escaped code
-    }
-  }
-  return `<pre class="hljs"><code class="hljs">${escapeHtml(code)}</code></pre>`;
 }
 
 function diagramPlaceholder(spec: DiagramSpec): string {
@@ -144,13 +127,15 @@ function diagramKind(info: string): DiagramKind | null {
   return null;
 }
 
-function createMarkdown(config: Config): MarkdownIt {
+function createMarkdown(
+  config: Config,
+  mathPlugin: ((md: MarkdownIt) => void) | null,
+): MarkdownIt {
   const md = new MarkdownIt({
     html: config.security.allow_html,
     linkify: true,
     typographer: false,
     breaks: false,
-    highlight: highlightCode,
   });
 
   md.use(footnote);
@@ -163,7 +148,7 @@ function createMarkdown(config: Config): MarkdownIt {
     tabIndex: false,
     permalink: false,
   });
-  if (config.markdown.math) md.use(mathPlugin);
+  if (mathPlugin) md.use(mathPlugin);
 
   const defaultFence = md.renderer.rules.fence;
   md.renderer.rules.fence = (tokens, idx, options, env, self) => {
@@ -217,23 +202,38 @@ function createMarkdown(config: Config): MarkdownIt {
   return md;
 }
 
-let cachedMarkdown: { key: string; md: MarkdownIt } | null = null;
+const markdownInstances = new Map<string, MarkdownIt>();
 
-function markdownFor(config: Config): MarkdownIt {
+function markdownFor(
+  config: Config,
+  mathPlugin: ((md: MarkdownIt) => void) | null,
+): MarkdownIt {
   const key = `${config.security.allow_html ? 1 : 0}:${
-    config.markdown.math ? 1 : 0
+    mathPlugin ? 1 : 0
   }`;
-  if (cachedMarkdown?.key === key) return cachedMarkdown.md;
-  const md = createMarkdown(config);
-  cachedMarkdown = { key, md };
+  const cached = markdownInstances.get(key);
+  if (cached) return cached;
+  const md = createMarkdown(config, mathPlugin);
+  markdownInstances.set(key, md);
   return md;
 }
 
-export function renderMarkdown(source: string, config: Config): RenderResult {
+function needsMath(source: string, config: Config): boolean {
+  return config.markdown.math && source.includes("$");
+}
+
+export async function renderMarkdown(
+  source: string,
+  config: Config,
+): Promise<RenderResult> {
   const { body, raw } = splitFrontmatter(source);
   const frontmatter =
-    raw === null ? "" : renderFrontmatter(raw, config.markdown.frontmatter);
-  const md = markdownFor(config);
+    raw === null ? "" : await renderFrontmatter(raw, config.markdown.frontmatter);
+  let mathPlugin: ((md: MarkdownIt) => void) | null = null;
+  if (needsMath(source, config)) {
+    ({ mathPlugin } = await import("./math"));
+  }
+  const md = markdownFor(config, mathPlugin);
   const env: RenderEnv = {
     diagrams: [],
     diagramSeq: 0,
@@ -250,4 +250,4 @@ export function renderMarkdown(source: string, config: Config): RenderResult {
   };
 }
 
-export { highlightCode, slugify };
+export { slugify };

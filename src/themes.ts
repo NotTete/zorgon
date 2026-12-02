@@ -1,4 +1,3 @@
-import { load } from "js-yaml";
 import type { GraphvizTheme, Theme, ThemeFile } from "./types";
 
 export const BASE16_KEYS = [
@@ -202,7 +201,11 @@ export const builtinThemes: Theme[] = BUILTIN.map((t) =>
   makeTheme(t.name, t.colors, t.dark),
 );
 
-export function parseUserTheme(content: string, name: string): Theme {
+export async function parseUserTheme(
+  content: string,
+  name: string,
+): Promise<Theme> {
+  const { load } = await import("js-yaml");
   const raw = load(content);
   if (!raw || typeof raw !== "object") {
     throw new Error(`Theme ${name} is not a YAML mapping`);
@@ -221,12 +224,12 @@ export function parseUserTheme(content: string, name: string): Theme {
   return makeTheme(name, colors, dark);
 }
 
-export function loadThemes(files: ThemeFile[]): Theme[] {
+export async function loadThemes(files: ThemeFile[]): Promise<Theme[]> {
   const byName = new Map<string, Theme>();
   for (const theme of builtinThemes) byName.set(theme.name, theme);
   for (const file of files) {
     try {
-      const theme = parseUserTheme(file.content, file.name);
+      const theme = await parseUserTheme(file.content, file.name);
       byName.set(theme.name, theme);
     } catch (err) {
       console.warn(`zorgon: ignoring theme ${file.name}:`, err);

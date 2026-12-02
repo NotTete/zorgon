@@ -27,18 +27,18 @@ base0F: "885500"
 `;
 
 describe("Base16 themes", () => {
-  it("parses user YAML schemes and normalizes missing hashes", () => {
-    const theme = parseUserTheme(scheme, "my-theme");
+  it("parses user YAML schemes and normalizes missing hashes", async () => {
+    const theme = await parseUserTheme(scheme, "my-theme");
     expect(theme.name).toBe("my-theme");
     expect(theme.base00).toBe("#101010");
     expect(theme.dark).toBe(true);
   });
 
-  it("rejects incomplete schemes", () => {
-    expect(() => parseUserTheme("base00: \"101010\"", "broken")).toThrow();
+  it("rejects incomplete schemes", async () => {
+    await expect(parseUserTheme("base00: \"101010\"", "broken")).rejects.toThrow();
   });
 
-  it("maps semantic colors and GitHub variables", () => {
+  it("maps semantic colors and GitHub variables", async () => {
     const theme = builtinThemes.find((t) => t.name === "base16-gruvbox-dark-hard")!;
     const vars = themeVariables(theme);
     expect(vars["--bg"]).toBe(theme.base00);
@@ -47,7 +47,7 @@ describe("Base16 themes", () => {
     expect(vars["--fgColor-default"]).toBe(theme.base05);
   });
 
-  it("falls back to a built-in theme for unknown names", () => {
+  it("falls back to a built-in theme for unknown names", async () => {
     expect(findTheme("does-not-exist", builtinThemes).name).toBe(
       "base16-default-dark",
     );

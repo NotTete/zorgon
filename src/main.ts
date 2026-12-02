@@ -5,21 +5,19 @@ import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 
 import "github-markdown-css/github-markdown.css";
-import "katex/dist/katex.min.css";
 import "./styles/main.css";
 import logoUrl from "../packaging/zorgon.svg?url";
 
 import { defaultConfig } from "./defaults";
-import { enhanceContent } from "./renderer/enhance";
-import { DiagramRenderer } from "./renderer/diagrams";
+import { enhanceContent, highlightCodeBlocks } from "./renderer/enhance";
 import { renderMarkdown } from "./renderer/markdown";
-import { sanitizeHtml } from "./renderer/sanitize";
 import { applyTheme, builtinThemes, findTheme, loadThemes } from "./themes";
 import type {
   Bootstrap,
   Config,
   DiagramSpec,
   DocumentData,
+  DocumentInfo,
   LinkResolution,
   Theme,
 } from "./types";
@@ -28,9 +26,11 @@ import {
   parseCompletionInput,
   type CompletionItem,
   type CompletionMode,
+  type CompletionQuery,
   type PathEntry,
 } from "./ui/completion";
 import { Lightbox } from "./ui/lightbox";
+import { LruCache } from "./ui/lru";
 import { isEditableTarget, Keymap } from "./ui/keymap";
 import { Search } from "./ui/search";
 import { Statusline } from "./ui/statusline";
@@ -81,14 +81,133 @@ interface CachedDom {
   nodes: Node[];
   diagrams: DiagramSpec[];
   diagramLimitHit: boolean;
+  weight: number;
 }
 
-const MAX_RENDER_CACHE = 16;
-const MAX_DOM_CACHE = 4;
-const renderCache = new Map<string, CachedRender>();
-const domCache = new Map<string, CachedDom>();
+// Keep several documents and their rendered DOM alive so opening a page that
+// was visited recently is a plain DOM swap, not a read + Markdown render.
+// Budgets are approximate: source strings are UTF-16, rendered HTML is roughly
+// the source size, and a detached DOM costs several times its source size.
+const MAX_RENDER_CACHE = 24;
+const MAX_RENDER_CACHE_BYTES = 32 * 1024 * 1024;
+const MAX_DOM_CACHE = 8;
+const MAX_DOM_CACHE_BYTES = 48 * 1024 * 1024;
+const MAX_PAGE_CACHE = 24;
+const MAX_PAGE_CACHE_BYTES = 48 * 1024 * 1024;
+
+const renderCache = new LruCache<string, CachedRender>(
+  MAX_RENDER_CACHE,
+  MAX_RENDER_CACHE_BYTES,
+  (entry) => entry.html.length * 2,
+);
+const domCache = new LruCache<string, CachedDom>(
+  MAX_DOM_CACHE,
+  MAX_DOM_CACHE_BYTES,
+  (entry) => entry.weight,
+);
+const pageCache = new LruCache<string, DocumentData>(
+  MAX_PAGE_CACHE,
+  MAX_PAGE_CACHE_BYTES,
+  (doc) => doc.content.length * 2 + 512,
+);
 let currentDiagrams: DiagramSpec[] = [];
 let currentDiagramLimitHit = false;
+
+function pageCacheKey(doc: DocumentData): string {
+  return doc.path ?? (doc.fromStdin ? "stdin" : `doc:${hashString(doc.content)}`);
+}
+
+function cacheDocument(doc: DocumentData): void {
+  pageCache.set(pageCacheKey(doc), doc);
+}
+
+function cachedDocument(path: string): DocumentData | null {
+  return pageCache.get(path) ?? null;
+}
+
+const prefetching = new Set<string>();
+const prewarming = new Set<string>();
+const MAX_PREWARM_BYTES = 2 * 1024 * 1024;
+
+function scheduleIdleTask(task: () => void): void {
+  const requestIdle = (
+    window as typeof window & {
+      requestIdleCallback?: (
+        cb: () => void,
+        options?: { timeout: number },
+      ) => number;
+    }
+  ).requestIdleCallback;
+  if (requestIdle) {
+    requestIdle(task, { timeout: 1500 });
+  } else {
+    window.setTimeout(task, 50);
+  }
+}
+
+async function prewarmDocument(doc: DocumentData): Promise<void> {
+  if (doc.size > MAX_PREWARM_BYTES) return;
+  const key = renderCacheKey(doc.content);
+  if (renderCache.peek(key) || prewarming.has(key)) return;
+  prewarming.add(key);
+  try {
+    const result = await renderMarkdown(doc.content, config);
+    let html = result.html;
+    if (config.security.allow_html) {
+      const { sanitizeHtml } = await import("./renderer/sanitize");
+      html = sanitizeHtml(html, result.mathMarker);
+    }
+    if (!cachedDocument(pageCacheKey(doc))) return;
+    renderCache.set(key, {
+      html,
+      diagrams: result.diagrams,
+      diagramLimitHit: result.diagramLimitHit,
+    });
+
+    const domKey = domCacheKey(doc.content, doc);
+    if (domCache.peek(domKey)) return;
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    enhanceContent(
+      container,
+      doc.dir,
+      config.security.remote_images,
+      () => false,
+    );
+    const nodes = [...container.childNodes];
+    domCache.set(domKey, {
+      nodes,
+      diagrams: result.diagrams,
+      diagramLimitHit: result.diagramLimitHit,
+      weight: doc.size * 8 + nodes.length * 192,
+    });
+  } finally {
+    prewarming.delete(key);
+  }
+}
+
+/** Warm the page cache without granting the document's directory access. */
+function prefetchDocument(path: string): void {
+  if (!path || !inTauri() || cachedDocument(path) || prefetching.has(path)) {
+    return;
+  }
+  prefetching.add(path);
+  void invoke<DocumentData>("peek_document", { path })
+    .then((doc) => {
+      cacheDocument(doc);
+      scheduleIdleTask(() => {
+        void prewarmDocument(doc).catch(() => {
+          // Prewarming is best-effort; opening the file renders normally.
+        });
+      });
+    })
+    .catch(() => {
+      // Preloading is best-effort; opening the file reports real errors.
+    })
+    .finally(() => {
+      prefetching.delete(path);
+    });
+}
 
 function renderCacheKey(source: string): string {
   return [
@@ -115,16 +234,13 @@ function cacheCurrentDom(): void {
     return;
   }
   const key = domCacheKey(currentDoc.content, currentDoc);
-  domCache.delete(key);
+  const nodes = [...content.childNodes];
   domCache.set(key, {
-    nodes: [...content.childNodes],
+    nodes,
     diagrams: currentDiagrams,
     diagramLimitHit: currentDiagramLimitHit,
+    weight: currentDoc.size * 8 + nodes.length * 192,
   });
-  if (domCache.size > MAX_DOM_CACHE) {
-    const oldest = domCache.keys().next().value;
-    if (oldest) domCache.delete(oldest);
-  }
 }
 
 const toc = new Toc({
@@ -142,12 +258,16 @@ const search = new Search(content, (state) => {
       : state.query
         ? "0/0"
         : "";
+  if (!state.query) {
+    window.setTimeout(() => highlightCodeBlocks(content), 0);
+  }
 });
 
 const lightbox = new Lightbox(lightboxOverlay, lightboxImage);
 let keymap: Keymap | null = null;
-let diagramRenderer: DiagramRenderer | null = null;
+let diagramRenderer: import("./renderer/diagrams").DiagramRenderer | null = null;
 let currentDoc: DocumentData | null = null;
+let renderGeneration = 0;
 
 let suggestionItems: CompletionItem[] = [];
 let suggestionIndex = 0;
@@ -322,12 +442,37 @@ function recentPathEntries(): PathEntry[] {
 
 interface HistoryEntry {
   doc: DocumentData | null;
+  path: string | null;
   hash: string;
   scrollY: number;
 }
 
 const history: HistoryEntry[] = [];
 let historyIndex = -1;
+const MAX_HISTORY_DOC_BYTES = 32 * 1024 * 1024;
+
+function historyDocWeight(doc: DocumentData): number {
+  return doc.content.length * 2 + 512;
+}
+
+function historyPath(doc: DocumentData | null): string | null {
+  if (!doc) return null;
+  return doc.path ?? (doc.fromStdin ? "stdin" : null);
+}
+
+/** Drop strong document references from the oldest history entries first. */
+function trimHistoryDocuments(): void {
+  let total = history.reduce(
+    (sum, entry) => sum + (entry.doc ? historyDocWeight(entry.doc) : 0),
+    0,
+  );
+  for (const entry of history) {
+    if (total <= MAX_HISTORY_DOC_BYTES) break;
+    if (!entry.doc) continue;
+    total -= historyDocWeight(entry.doc);
+    entry.doc = null;
+  }
+}
 
 interface PreserveScroll {
   heading: string | null;
@@ -374,8 +519,19 @@ function hideBanner(): void {
   banner.hidden = true;
 }
 
+let cachedLineHeight = 0;
+
+function contentLineHeight(): number {
+  if (cachedLineHeight > 0) return cachedLineHeight;
+  const computed = Number.parseFloat(getComputedStyle(content).lineHeight);
+  cachedLineHeight =
+    computed || config.ui.font_size * config.ui.line_height * config.ui.zoom;
+  return cachedLineHeight;
+}
+
 function applyTypography(): void {
   const root = document.documentElement;
+  cachedLineHeight = 0;
   const zoom = clamp(config.ui.zoom, 0.5, 4);
   root.style.setProperty(
     "--font-family",
@@ -585,8 +741,7 @@ function restoreScroll(
       }
     }
   };
-  apply();
-  requestAnimationFrame(apply);
+  settleScroll(apply);
 }
 
 function scrollToHash(hash: string): void {
@@ -603,16 +758,24 @@ function scrollToHash(hash: string): void {
   if (toc.scrollToHeading(decoded)) return;
   const target = document.getElementById(decoded);
   if (target) {
-    const top = window.scrollY + target.getBoundingClientRect().top - 16;
-    window.scrollTo({ top });
+    settleScroll(() => {
+      const top = window.scrollY + target.getBoundingClientRect().top - 16;
+      window.scrollTo({ top });
+    });
   }
 }
 
 function pushHistory(doc: DocumentData | null, hash: string): void {
   history.splice(historyIndex + 1);
-  history.push({ doc, hash, scrollY: window.scrollY });
+  history.push({
+    doc,
+    path: historyPath(doc),
+    hash,
+    scrollY: window.scrollY,
+  });
   if (history.length > 50) history.shift();
   historyIndex = history.length - 1;
+  trimHistoryDocuments();
 }
 
 function jumpToSection(hash: string): void {
@@ -712,87 +875,83 @@ the configured policy (\`ask\` by default).
 `;
 }
 
-function renderContent(
+async function attachDiagrams(generation: number): Promise<void> {
+  if (currentDiagrams.length === 0 || generation !== renderGeneration) return;
+  const diagrams = currentDiagrams;
+  try {
+    const { DiagramRenderer } = await import("./renderer/diagrams");
+    if (generation !== renderGeneration || diagrams !== currentDiagrams) return;
+    diagramRenderer = new DiagramRenderer(content, diagrams, diagramUrl, () => theme);
+  } catch (err) {
+    console.warn("zorgon: could not start diagram renderer", err);
+  }
+}
+
+function finishRender(generation: number): void {
+  toc.build();
+  search.refresh(false);
+  diagramRenderer?.destroy();
+  diagramRenderer = null;
+  void attachDiagrams(generation);
+  if (currentDiagramLimitHit) {
+    statusline.message(
+      `Diagram limit reached (${config.security.max_diagrams}); some diagrams show source only`,
+    );
+  }
+}
+
+async function renderContent(
   source: string,
   doc: DocumentData | null,
-): { ok: boolean } {
+): Promise<{ ok: boolean }> {
+  const generation = ++renderGeneration;
   try {
     if (doc) {
       const domKey = domCacheKey(source, doc);
       const cachedDom = domCache.get(domKey);
       if (cachedDom) {
-        domCache.delete(domKey);
-        domCache.set(domKey, cachedDom);
         const fragment = document.createDocumentFragment();
         for (const node of cachedDom.nodes) fragment.append(node);
         content.replaceChildren(fragment);
+        highlightCodeBlocks(content, () => search.getQuery() === "");
         currentDiagrams = cachedDom.diagrams;
         currentDiagramLimitHit = cachedDom.diagramLimitHit;
-        diagramRenderer?.destroy();
-        diagramRenderer = null;
-        if (currentDiagrams.length > 0) {
-          diagramRenderer = new DiagramRenderer(
-            content,
-            currentDiagrams,
-            diagramUrl,
-            () => theme,
-          );
-        }
-        toc.build();
-        search.refresh(false);
-        if (currentDiagramLimitHit) {
-          statusline.message(
-            `Diagram limit reached (${config.security.max_diagrams}); some diagrams show source only`,
-          );
-        }
+        finishRender(generation);
         return { ok: true };
       }
     }
 
     const key = renderCacheKey(source);
     let cached = renderCache.get(key);
-    if (cached) {
-      renderCache.delete(key);
-      renderCache.set(key, cached);
-    } else {
-      const result = renderMarkdown(source, config);
+    if (!cached) {
+      const result = await renderMarkdown(source, config);
+      if (generation !== renderGeneration) return { ok: false };
+      let html = result.html;
+      if (config.security.allow_html) {
+        const { sanitizeHtml } = await import("./renderer/sanitize");
+        if (generation !== renderGeneration) return { ok: false };
+        html = sanitizeHtml(html, result.mathMarker);
+      }
       cached = {
         // With allow_html off, markdown-it escapes all document HTML. Raw HTML
         // is only possible when opt-in, and that path still uses DOMPurify.
-        html: config.security.allow_html
-          ? sanitizeHtml(result.html, result.mathMarker)
-          : result.html,
+        html,
         diagrams: result.diagrams,
         diagramLimitHit: result.diagramLimitHit,
       };
       renderCache.set(key, cached);
-      if (renderCache.size > MAX_RENDER_CACHE) {
-        const oldest = renderCache.keys().next().value;
-        if (oldest) renderCache.delete(oldest);
-      }
     }
 
     currentDiagrams = cached.diagrams;
     currentDiagramLimitHit = cached.diagramLimitHit;
     content.innerHTML = cached.html;
-    enhanceContent(content, doc?.dir ?? null, config.security.remote_images);
-    toc.build();
-    diagramRenderer?.destroy();
-    diagramRenderer = null;
-    if (currentDiagrams.length > 0) {
-      diagramRenderer = new DiagramRenderer(
-        content,
-        currentDiagrams,
-        diagramUrl,
-        () => theme,
-      );
-    }
-    search.refresh(false);
-    if (currentDiagramLimitHit) {
-      statusline.message(
-        `Diagram limit reached (${config.security.max_diagrams}); some diagrams show source only`,
-      );
-    }
+    enhanceContent(
+      content,
+      doc?.dir ?? null,
+      config.security.remote_images,
+      () => search.getQuery() === "",
+    );
+    finishRender(generation);
     return { ok: true };
   } catch (err) {
     showBanner(
@@ -807,12 +966,14 @@ async function displayDocument(
   doc: DocumentData,
   options: DisplayOptions,
 ): Promise<void> {
+  historyNavSeq += 1;
   cacheCurrentDom();
+  cacheDocument(doc);
   currentDoc = doc;
   statusline.setFile(doc.name);
   setWindowTitle(`${doc.name} — Zorgon`);
 
-  const { ok } = renderContent(doc.content, doc);
+  const { ok } = await renderContent(doc.content, doc);
   if (!ok) return;
   rememberFile(doc.path);
 
@@ -836,10 +997,12 @@ async function displayDocument(
     pushHistory(doc, options.hash ?? "");
   } else if (historyIndex >= 0) {
     history[historyIndex].doc = doc;
+    history[historyIndex].path = historyPath(doc);
+    trimHistoryDocuments();
   }
 
   setWatchForCurrent();
-  updateStatus();
+  scheduleStatus();
 }
 
 function addWelcomeLogo(): void {
@@ -862,11 +1025,12 @@ function installFavicon(): void {
 }
 
 async function displayWelcome(options: DisplayOptions): Promise<void> {
+  historyNavSeq += 1;
   cacheCurrentDom();
   currentDoc = null;
   statusline.setFile("Zorgon");
   setWindowTitle("Zorgon");
-  const { ok } = renderContent(welcomeMarkdown(), null);
+  const { ok } = await renderContent(welcomeMarkdown(), null);
   if (!ok) return;
   addWelcomeLogo();
 
@@ -883,11 +1047,55 @@ async function displayWelcome(options: DisplayOptions): Promise<void> {
     pushHistory(null, "");
   }
   updateWatch(null);
-  updateStatus();
+  scheduleStatus();
+}
+
+let revalidateSeq = 0;
+
+async function revalidateDocument(
+  path: string,
+  cached: DocumentData,
+): Promise<void> {
+  const seq = ++revalidateSeq;
+  try {
+    const info = await invoke<DocumentInfo>("document_info", { path });
+    if (seq !== revalidateSeq) return;
+    if (info.modified === cached.modified && info.size === cached.size) return;
+    const doc = await invoke<DocumentData>("read_document", { path });
+    if (seq !== revalidateSeq) return;
+    cacheDocument(doc);
+    if (doc.content === cached.content) return;
+    if (currentDoc?.path !== path) return;
+    const preserve = captureScroll();
+    await displayDocument(doc, {
+      recordHistory: false,
+      preserve,
+      previousContent: cached.content,
+    });
+  } catch (err) {
+    console.warn("zorgon: could not refresh cached document", err);
+  }
+}
+
+async function authorizeDocument(path: string): Promise<boolean> {
+  if (!inTauri()) return true;
+  try {
+    await invoke("authorize_document", { path });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 async function navigateToDocument(path: string, hash = ""): Promise<void> {
   saveCurrentScroll();
+  const cached = cachedDocument(path);
+  if (cached && (await authorizeDocument(path))) {
+    // Swap the cached page immediately, then check the file in the background.
+    await displayDocument(cached, { recordHistory: true, hash });
+    void revalidateDocument(path, cached);
+    return;
+  }
   try {
     const doc = await invoke<DocumentData>("read_document", { path });
     await displayDocument(doc, { recordHistory: true, hash });
@@ -934,6 +1142,60 @@ function rerenderCurrent(): void {
   });
 }
 
+let historyNavSeq = 0;
+
+async function showHistoryEntry(entry: HistoryEntry, seq: number): Promise<void> {
+  if (!entry.path) {
+    await displayWelcome({
+      recordHistory: false,
+      scrollY: entry.scrollY,
+    });
+    return;
+  }
+  if (entry.path === "stdin") {
+    const stdin = cachedDocument("stdin");
+    if (stdin && seq === historyNavSeq) {
+      await displayDocument(stdin, {
+        recordHistory: false,
+        scrollY: entry.scrollY,
+      });
+    }
+    return;
+  }
+  if (currentDoc?.path === entry.path) {
+    window.scrollTo(0, entry.scrollY);
+    updateStatus();
+    return;
+  }
+  const cached = cachedDocument(entry.path);
+  if (cached && (await authorizeDocument(entry.path))) {
+    if (seq !== historyNavSeq) return;
+    await displayDocument(cached, {
+      recordHistory: false,
+      scrollY: entry.scrollY,
+    });
+    void revalidateDocument(entry.path, cached);
+    return;
+  }
+  try {
+    const doc = await invoke<DocumentData>("read_document", {
+      path: entry.path,
+    });
+    if (seq !== historyNavSeq) return;
+    await displayDocument(doc, {
+      recordHistory: false,
+      scrollY: entry.scrollY,
+    });
+  } catch (err) {
+    showBanner(
+      `Could not open ${entry.path}: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+      true,
+    );
+  }
+}
+
 function navigateHistory(delta: 1 | -1): void {
   if (history.length === 0) return;
   saveCurrentScroll();
@@ -944,6 +1206,7 @@ function navigateHistory(delta: 1 | -1): void {
   }
   historyIndex = next;
   const entry = history[next];
+  const seq = ++historyNavSeq;
   if (entry.doc) {
     if (currentDoc?.path && currentDoc.path === entry.doc.path) {
       window.scrollTo(0, entry.scrollY);
@@ -954,12 +1217,9 @@ function navigateHistory(delta: 1 | -1): void {
       recordHistory: false,
       scrollY: entry.scrollY,
     });
-  } else {
-    void displayWelcome({
-      recordHistory: false,
-      scrollY: entry.scrollY,
-    });
+    return;
   }
+  void showHistoryEntry(entry, seq);
 }
 
 function setTheme(name: string, announce = true): void {
@@ -1010,6 +1270,25 @@ function lastLinkInViewport(): HTMLAnchorElement | null {
 }
 
 let hoveredLink: HTMLAnchorElement | null = null;
+let linkPrefetchTimer = 0;
+
+function scheduleLinkPrefetch(link: HTMLAnchorElement): void {
+  window.clearTimeout(linkPrefetchTimer);
+  const href = link.getAttribute("href") ?? "";
+  const base = currentDoc?.path ?? "";
+  if (!href || href.startsWith("#") || !base || !inTauri()) return;
+  linkPrefetchTimer = window.setTimeout(() => {
+    void invoke<LinkResolution>("resolve_link", { base, href })
+      .then((resolution) => {
+        if (resolution.kind === "document" && resolution.path) {
+          prefetchDocument(resolution.path);
+        }
+      })
+      .catch(() => {
+        // Preloading is best-effort; clicking reports real errors.
+      });
+  }, 120);
+}
 
 function linkForGx(): HTMLAnchorElement | null {
   if (hoveredLink?.isConnected) return hoveredLink;
@@ -1285,10 +1564,24 @@ async function updateCommandSuggestions(
   if (seq !== suggestionSeq || commandBar.hidden) return;
 
   const suggestions = query.token === "" ? mergeRecentPaths(paths) : paths;
-  setCommandSuggestions(
-    buildCompletions(query, themeNames, suggestions),
-    confirmed,
-  );
+  const items = buildCompletions(query, themeNames, suggestions);
+  setCommandSuggestions(items, confirmed);
+  if (!confirmed) prefetchCompletion(query, items[0]);
+}
+
+function prefetchCompletion(
+  query: CompletionQuery,
+  item: CompletionItem | undefined,
+): void {
+  if (!item || item.kind !== "file") return;
+  const line = commandInput.value.slice(0, query.start) + item.value;
+  const completed = parseCompletionInput(line);
+  const raw = completed.token;
+  if (!raw) return;
+  const path = raw.startsWith("/")
+    ? raw
+    : joinPosixPath(currentDoc?.dir ?? "", raw);
+  prefetchDocument(path);
 }
 
 function refreshCommandSuggestions(): void {
@@ -1563,11 +1856,46 @@ function closeWindow(): void {
   }
 }
 
+let scrollSettleToken = 0;
+
+function cancelScrollSettle(): void {
+  scrollSettleToken += 1;
+}
+
+/**
+ * Re-apply a programmatic scroll a couple of times after the first frame.
+ * With content-visibility, the document grows as off-screen blocks are laid
+ * out; a single scroll to the reported height can stop short of the real
+ * bottom (or middle). Stop if the user starts scrolling in between.
+ */
+function settleScroll(apply: () => void): void {
+  const token = ++scrollSettleToken;
+  let last = -1;
+  const run = (): void => {
+    if (token !== scrollSettleToken) return;
+    if (last >= 0 && Math.abs(window.scrollY - last) > 4) return;
+    apply();
+    last = window.scrollY;
+  };
+  run();
+  requestAnimationFrame(run);
+  window.setTimeout(run, 150);
+  window.setTimeout(run, 400);
+}
+
+function scrollToBottom(fraction = 1): void {
+  settleScroll(() => {
+    const max = Math.max(
+      0,
+      document.documentElement.scrollHeight - window.innerHeight,
+    );
+    window.scrollTo(0, max * fraction);
+  });
+}
+
 function handleAction(action: string, count: number): void {
   const times = count > 0 ? count : 1;
-  const lineHeight =
-    Number.parseFloat(getComputedStyle(content).lineHeight) ||
-    config.ui.font_size * config.ui.line_height * config.ui.zoom;
+  const lineHeight = contentLineHeight();
   const page = window.innerHeight * 0.9;
 
   switch (action) {
@@ -1596,10 +1924,7 @@ function handleAction(action: string, count: number): void {
           jumpToSection(id);
           break;
         }
-        window.scrollTo(
-          0,
-          document.documentElement.scrollHeight * Math.min(count / 10, 1),
-        );
+        scrollToBottom(Math.min(count / 10, 1));
         break;
       }
       window.scrollTo(0, 0);
@@ -1611,22 +1936,19 @@ function handleAction(action: string, count: number): void {
           jumpToSection(id);
           break;
         }
-        window.scrollTo(
-          0,
-          document.documentElement.scrollHeight * Math.min(count / 10, 1),
-        );
+        scrollToBottom(Math.min(count / 10, 1));
         break;
       }
-      window.scrollTo(0, document.documentElement.scrollHeight);
+      scrollToBottom();
       break;
     case "viewport_top":
       window.scrollTo(0, 0);
       break;
     case "viewport_middle":
-      window.scrollTo(0, document.documentElement.scrollHeight / 2);
+      scrollToBottom(0.5);
       break;
     case "viewport_bottom":
-      window.scrollTo(0, document.documentElement.scrollHeight);
+      scrollToBottom();
       break;
     case "prev_heading":
     case "next_heading": {
@@ -1641,10 +1963,11 @@ function handleAction(action: string, count: number): void {
       if (last) {
         jumpToSection(last);
       } else {
-        window.scrollTo(
-          0,
-          direction > 0 ? document.documentElement.scrollHeight : 0,
-        );
+        if (direction > 0) {
+          scrollToBottom();
+        } else {
+          window.scrollTo(0, 0);
+        }
       }
       break;
     }
@@ -1799,7 +2122,13 @@ function setupStaticEvents(): void {
   content.addEventListener("mouseover", (event) => {
     const target = event.target as HTMLElement;
     const link = target.closest<HTMLAnchorElement>("a[href]");
-    if (link) hoveredLink = link;
+    if (link) {
+      hoveredLink = link;
+      scheduleLinkPrefetch(link);
+    }
+  });
+  content.addEventListener("mouseout", () => {
+    window.clearTimeout(linkPrefetchTimer);
   });
 
   searchInput.addEventListener("input", () => {
@@ -1886,8 +2215,33 @@ function setupStaticEvents(): void {
   });
 
   window.addEventListener("scroll", scheduleStatus, { passive: true });
-  window.addEventListener("resize", scheduleStatus);
+  window.addEventListener("wheel", () => {
+    toc.cancelPendingAlign();
+    search.cancelPendingScroll();
+    cancelScrollSettle();
+  }, {
+    passive: true,
+  });
+  window.addEventListener("touchstart", () => {
+    toc.cancelPendingAlign();
+    search.cancelPendingScroll();
+    cancelScrollSettle();
+  }, {
+    passive: true,
+  });
+  window.addEventListener("mousedown", () => {
+    toc.cancelPendingAlign();
+    search.cancelPendingScroll();
+    cancelScrollSettle();
+  });
+  window.addEventListener("resize", () => {
+    cachedLineHeight = 0;
+    scheduleStatus();
+  });
   window.addEventListener("keydown", (event) => {
+    toc.cancelPendingAlign();
+    search.cancelPendingScroll();
+    cancelScrollSettle();
     if (lightbox.handleKey(event)) {
       event.preventDefault();
       return;
@@ -1975,14 +2329,18 @@ async function init(): Promise<void> {
 
   if (boot) {
     config = boot.config;
-    themes = loadThemes(boot.userThemes);
+    themes = await loadThemes(boot.userThemes);
     configPath = boot.configPath;
     appVersion = boot.version;
     diagramUrl = boot.diagramUrl;
     statusline.setVisible(config.ui.statusline);
   }
 
-  commandHistory = await loadPersistedCommandHistory();
+  // Command history is only needed by the command bar. Load it after the
+  // initial document so disk I/O and JSON work never delay the first paint.
+  void loadPersistedCommandHistory().then((history) => {
+    commandHistory = history;
+  });
 
   theme = findTheme(config.ui.theme, themes);
   applyTheme(theme);

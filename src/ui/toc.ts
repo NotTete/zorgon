@@ -18,6 +18,9 @@ export class Toc {
   private selected: string | null = null;
   private count = "";
   private refreshScheduled = false;
+  private navDirty = true;
+  private alignToken = 0;
+  private alignTimer = 0;
 
   constructor(options: TocOptions) {
     this.content = options.content;
@@ -44,22 +47,52 @@ export class Toc {
   }
 
   build(): void {
-    this.nav.replaceChildren();
-    this.items.clear();
-    this.selected = null;
     this.count = "";
-    this.headings = [...this.content.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")].filter(
-      (heading) => Boolean(heading.id),
-    );
+    const headings = [
+      ...this.content.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6"),
+    ].filter((heading) => Boolean(heading.id));
+    const same =
+      headings.length === this.headings.length &&
+      headings.every((heading, index) => heading === this.headings[index]);
+    this.headings = headings;
 
-    if (this.headings.length === 0) {
+    if (headings.length === 0) {
       this.panel.hidden = true;
+      this.nav.replaceChildren();
+      this.items.clear();
+      this.navDirty = false;
+      this.selected = null;
       this.active = null;
       this.activeElement = null;
       this.offsets = [];
       return;
     }
 
+    if (!same) {
+      this.items.clear();
+      this.selected = null;
+      this.navDirty = true;
+      this.active = null;
+      this.activeElement = null;
+    }
+
+    // Building the table of contents is deferred until the panel is opened.
+    // Creating one list item per heading is one of the most expensive parts of
+    // swapping documents, and the panel is closed by default.
+    if (this.isOpen()) {
+      this.renderNav();
+      this.refreshOffsets();
+      this.select(this.active ?? this.headings[0]?.id ?? null, false);
+    } else {
+      this.offsets = [];
+    }
+  }
+
+  private renderNav(): void {
+    if (!this.navDirty && this.items.size === this.headings.length) return;
+    this.navDirty = false;
+    this.nav.replaceChildren();
+    this.items.clear();
     const list = document.createElement("ul");
     list.className = "toc-list";
     for (const heading of this.headings) {
@@ -76,10 +109,7 @@ export class Toc {
       this.items.set(heading.id, item);
     }
     this.nav.append(list);
-    this.refreshOffsets();
-    if (this.isOpen()) {
-      this.select(this.active ?? this.headings[0]?.id ?? null, false);
-    }
+    if (this.selected) this.items.get(this.selected)?.classList.add("selected");
   }
 
   private scheduleOffsetRefresh(): void {
@@ -91,8 +121,21 @@ export class Toc {
     });
   }
 
-  private refreshOffsets(): void {
+  private measureOffsets(): void {
     this.offsets = this.headings.map((heading) => heading.offsetTop);
+  }
+
+  private ensureOffsets(): void {
+    if (
+      this.headings.length > 0 &&
+      this.offsets.length !== this.headings.length
+    ) {
+      this.measureOffsets();
+    }
+  }
+
+  private refreshOffsets(): void {
+    this.measureOffsets();
     this.updateActive();
   }
 
@@ -104,7 +147,8 @@ export class Toc {
     }
     this.panel.hidden = !open;
     if (open) {
-      this.updateActive();
+      this.renderNav();
+      this.refreshOffsets();
       this.select(this.active ?? this.headings[0]?.id ?? null);
     } else {
       this.count = "";
@@ -121,7 +165,9 @@ export class Toc {
   }
 
   updateActive(): void {
-    if (this.headings.length === 0 || this.offsets.length === 0) return;
+    if (this.headings.length === 0) return;
+    this.ensureOffsets();
+    if (this.offsets.length === 0) return;
     const y = window.scrollY + 120;
     let low = 0;
     let high = this.offsets.length - 1;
@@ -169,14 +215,14 @@ export class Toc {
   }
 
   select(id: string | null, reveal = true): void {
-    if (!id || !this.items.has(id)) return;
+    if (!id || !this.headings.some((heading) => heading.id === id)) return;
     if (this.selected) {
       this.items.get(this.selected)?.classList.remove("selected");
     }
     this.selected = id;
     const item = this.items.get(id);
     item?.classList.add("selected");
-    if (reveal) this.reveal(item);
+    if (reveal && item) this.reveal(item);
   }
 
   moveSelected(delta: 1 | -1): string | null {
@@ -293,7 +339,9 @@ export class Toc {
   }
 
   nearestHeadingId(): string | null {
-    if (this.headings.length === 0 || this.offsets.length === 0) return null;
+    if (this.headings.length === 0) return null;
+    this.ensureOffsets();
+    if (this.offsets.length === 0) return null;
     return this.headings[this.indexAt(window.scrollY + 100)].id;
   }
 
@@ -303,13 +351,36 @@ export class Toc {
       `[id="${CSS.escape(id)}"]`,
     );
     if (!target) return false;
-    const top = window.scrollY + target.getBoundingClientRect().top - 16;
-    window.scrollTo({ top, behavior: smooth ? "smooth" : "auto" });
+    const token = ++this.alignToken;
+    window.clearTimeout(this.alignTimer);
+    const align = (): void => {
+      if (token !== this.alignToken) return;
+      const top = window.scrollY + target.getBoundingClientRect().top - 16;
+      window.scrollTo({ top, behavior: smooth ? "smooth" : "auto" });
+    };
+    align();
+    if (!smooth) {
+      // With content-visibility, skipped blocks above the target are measured
+      // lazily. Re-align for a few frames and once more after the browser has
+      // settled the new viewport, so the heading lands exactly at the edge.
+      requestAnimationFrame(() => {
+        align();
+        requestAnimationFrame(align);
+      });
+      this.alignTimer = window.setTimeout(align, 150);
+    }
     return true;
   }
 
+  cancelPendingAlign(): void {
+    this.alignToken += 1;
+    window.clearTimeout(this.alignTimer);
+  }
+
   nextHeading(direction: 1 | -1): string | null {
-    if (this.headings.length === 0 || this.offsets.length === 0) return null;
+    if (this.headings.length === 0) return null;
+    this.ensureOffsets();
+    if (this.offsets.length === 0) return null;
     const y = window.scrollY + 16;
     const index =
       direction > 0 ? this.firstAbove(y + 2) : this.lastBelow(y - 2);

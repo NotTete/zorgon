@@ -60,6 +60,31 @@ pub fn read_document(path: &Path, max_bytes: u64) -> Result<Document, String> {
     })
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentInfo {
+    pub modified: Option<u64>,
+    pub size: u64,
+}
+
+pub fn info(path: &Path) -> Result<DocumentInfo, String> {
+    let canonical = security::canonicalize(path)?;
+    let meta = fs::metadata(&canonical)
+        .map_err(|e| format!("Cannot read {}: {e}", canonical.display()))?;
+    if !meta.is_file() {
+        return Err(format!("Not a regular file: {}", canonical.display()));
+    }
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs());
+    Ok(DocumentInfo {
+        modified,
+        size: meta.len(),
+    })
+}
+
 pub fn read_stdin(max_bytes: u64) -> Result<Document, String> {
     let mut bytes = Vec::new();
     std::io::stdin()

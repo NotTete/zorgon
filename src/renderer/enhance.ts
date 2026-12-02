@@ -1,5 +1,6 @@
 import { classifyImage, isSafeLinkHref, localImageUrl } from "../links";
 import type { RemoteImagesPolicy } from "../types";
+import type { HLJSApi } from "highlight.js";
 
 const ALERT_TYPES: Record<string, { className: string; label: string }> = {
   NOTE: { className: "note", label: "Note" },
@@ -171,6 +172,91 @@ export function enhanceCodeBlocks(root: HTMLElement): void {
   }
 }
 
+let highlighterPromise: Promise<HLJSApi> | null = null;
+
+function loadHighlighter(): Promise<HLJSApi> {
+  highlighterPromise ??= import("highlight.js/lib/common").then(
+    (module) => module.default,
+  );
+  return highlighterPromise;
+}
+
+const HIGHLIGHT_BUDGET_MS = 8;
+const HIGHLIGHT_LANGUAGES = /^language-([\w+#-]+)$/;
+
+/**
+ * Highlight fenced code after the document has been rendered. The first paint
+ * shows plain, escaped code; highlighter JS is only fetched when a document
+ * actually contains a language-tagged fence, and work is split into small
+ * slices so large documents stay responsive.
+ */
+export function highlightCodeBlocks(
+  root: HTMLElement,
+  canContinue: () => boolean = () => true,
+): void {
+  const pending = [
+    ...root.querySelectorAll<HTMLElement>("pre > code[class*='language-']"),
+  ].filter((code) => code.dataset.highlighted !== "1");
+  if (pending.length === 0 || !canContinue()) return;
+
+  const schedule = (callback: () => void): void => {
+    const requestIdle = (
+      window as typeof window & {
+        requestIdleCallback?: (
+          cb: () => void,
+          options?: { timeout: number },
+        ) => number;
+      }
+    ).requestIdleCallback;
+    if (requestIdle) {
+      requestIdle(callback, { timeout: 250 });
+    } else {
+      window.setTimeout(callback, 0);
+    }
+  };
+
+  schedule(() => {
+    void loadHighlighter()
+      .then((hljs) => {
+        const run = (): void => {
+          const start = performance.now();
+          while (pending.length > 0) {
+            if (!canContinue()) return;
+            const code = pending.shift();
+            if (!code || !code.isConnected || code.dataset.highlighted === "1") {
+              continue;
+            }
+            const match = [...code.classList]
+              .map((name) => HIGHLIGHT_LANGUAGES.exec(name))
+              .find((entry) => entry !== null);
+            const language = match?.[1]?.toLowerCase() ?? "";
+            code.dataset.highlighted = "1";
+            if (!language || !hljs.getLanguage(language)) continue;
+            try {
+              const highlighted = hljs.highlight(code.textContent ?? "", {
+                language,
+                ignoreIllegals: true,
+              }).value;
+              code.innerHTML = highlighted;
+              code.classList.add("hljs");
+              code.parentElement?.classList.add("hljs");
+            } catch {
+              // Keep escaped source when highlighting fails.
+            }
+            if (performance.now() - start > HIGHLIGHT_BUDGET_MS) {
+              schedule(run);
+              return;
+            }
+          }
+        };
+        run();
+      })
+      .catch(() => {
+        // Highlighting is an enhancement; escaped code remains readable.
+      });
+  });
+}
+
 export function enhanceTables(root: HTMLElement): void {
   for (const table of root.querySelectorAll("table")) {
     table.classList.add("content-table");
@@ -181,6 +267,7 @@ export function enhanceContent(
   root: HTMLElement,
   docDir: string | null,
   policy: RemoteImagesPolicy,
+  canHighlight: () => boolean = () => true,
 ): void {
   enhanceAlerts(root);
   enhanceLinks(root);
@@ -188,4 +275,5 @@ export function enhanceContent(
   enhanceTaskLists(root);
   enhanceCodeBlocks(root);
   enhanceTables(root);
+  highlightCodeBlocks(root, canHighlight);
 }
