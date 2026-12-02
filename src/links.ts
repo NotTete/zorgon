@@ -8,7 +8,7 @@ export type ImageDecision =
   | { kind: "blocked"; reason: string };
 
 export function localImageUrl(absolutePath: string): string {
-  return `mdview://localhost/?p=${encodeURIComponent(absolutePath)}`;
+  return `zorgon://localhost/?p=${encodeURIComponent(absolutePath)}`;
 }
 
 export function isSafeLinkHref(href: string): boolean {

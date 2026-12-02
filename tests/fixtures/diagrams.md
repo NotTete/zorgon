@@ -11,7 +11,7 @@ flowchart TD
 ```dot
 digraph G {
   rankdir=LR;
-  mdview -> markdown [label="render"];
+  zorgon -> markdown [label="render"];
   markdown -> svg [label="layout"];
 }
 ```

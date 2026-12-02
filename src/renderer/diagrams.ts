@@ -18,7 +18,7 @@ interface PendingRender {
 }
 
 interface DiagramResultMessage {
-  type: "mdview-diagram-result";
+  type: "zorgon-diagram-result";
   id: number;
   svg?: string;
   height?: number;
@@ -26,7 +26,7 @@ interface DiagramResultMessage {
 }
 
 interface DiagramReadyMessage {
-  type: "mdview-diagram-ready";
+  type: "zorgon-diagram-ready";
   ipc?: boolean;
   parentAccessible?: boolean;
 }
@@ -111,15 +111,15 @@ export class DiagramRenderer {
     const data = event.data as DiagramMessage;
     if (!data || typeof data !== "object") return;
 
-    if (data.type === "mdview-diagram-ready") {
+    if (data.type === "zorgon-diagram-ready") {
       this.workerReady = true;
       if (data.parentAccessible) {
-        console.error("mdview: diagram sandbox can access the parent document");
+        console.error("zorgon: diagram sandbox can access the parent document");
       }
       if (data.ipc && !this.securityWarned) {
         this.securityWarned = true;
         console.warn(
-          "mdview: diagram frame found Tauri globals; they were removed before Mermaid loaded",
+          "zorgon: diagram frame found Tauri globals; they were removed before Mermaid loaded",
         );
       }
       this.workerReadyResolve?.(this.worker);
@@ -128,7 +128,7 @@ export class DiagramRenderer {
       return;
     }
 
-    if (data.type !== "mdview-diagram-result") return;
+    if (data.type !== "zorgon-diagram-result") return;
     const pending = this.pending.get(data.id);
     if (!pending) return;
     this.pending.delete(data.id);
@@ -165,7 +165,7 @@ export class DiagramRenderer {
       this.workerReadyResolve = resolve;
       this.workerReadyReject = reject;
       iframe.addEventListener("error", () => {
-        console.warn("mdview: could not load the diagram sandbox", this.workerUrl);
+        console.warn("zorgon: could not load the diagram sandbox", this.workerUrl);
       });
       document.body.append(iframe);
 
@@ -210,7 +210,7 @@ export class DiagramRenderer {
       if (!sanitized) throw new Error("Diagram SVG failed sanitization");
       const clean =
         state.spec.kind === "mermaid"
-          ? styleMermaidSvg(sanitized, theme, `mdview-mermaid-${state.spec.id}`)
+          ? styleMermaidSvg(sanitized, theme, `zorgon-mermaid-${state.spec.id}`)
           : sanitized;
       if (this.destroyed) return;
       this.cache.set(key, clean);
@@ -241,7 +241,7 @@ export class DiagramRenderer {
       });
       iframe.contentWindow?.postMessage(
         {
-          type: "mdview-diagram-render",
+          type: "zorgon-diagram-render",
           id,
           code: spec.source,
           theme: mermaidThemeVariables(theme),

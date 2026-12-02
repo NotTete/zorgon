@@ -170,8 +170,8 @@ fn window_title(initial: &Initial) -> String {
     initial
         .document
         .as_ref()
-        .map(|d| format!("{} — mdview", d.name))
-        .unwrap_or_else(|| "mdview".to_string())
+        .map(|d| format!("{} — Zorgon", d.name))
+        .unwrap_or_else(|| "Zorgon".to_string())
 }
 
 fn start_watcher(app: &AppHandle, state: &AppState, label: &str, doc: &Document) {
@@ -183,7 +183,7 @@ fn start_watcher(app: &AppHandle, state: &AppState, label: &str, doc: &Document)
             .watchers
             .watch(app.clone(), label.to_string(), Path::new(path))
         {
-            eprintln!("mdview: {err}");
+            eprintln!("zorgon: {err}");
         }
     }
 }
@@ -462,7 +462,7 @@ pub fn run() {
                 return;
             }
             if let Err(err) = create_document_window(app, &state, path.as_deref()) {
-                eprintln!("mdview: {err}");
+                eprintln!("zorgon: {err}");
             }
         }))
         .plugin(tauri_plugin_window_state::Builder::default().build())
@@ -479,7 +479,7 @@ pub fn run() {
             open_target,
             open_new_window
         ])
-        .register_uri_scheme_protocol("mdview", protocol::handle_image)
+        .register_uri_scheme_protocol("zorgon", protocol::handle_image)
         .register_uri_scheme_protocol("diagram", protocol::handle_diagram)
         .setup(|app| {
             let state = app.state::<AppState>();
@@ -492,7 +492,7 @@ pub fn run() {
         });
 
     if let Err(err) = builder.run(tauri::generate_context!()) {
-        eprintln!("mdview: fatal: {err}");
+        eprintln!("zorgon: fatal: {err}");
         std::process::exit(1);
     }
 }
@@ -505,7 +505,7 @@ mod tests {
     fn window_labels_are_unique() {
         let state = AppState::new(
             Config::default(),
-            PathBuf::from("/tmp/mdview/config.toml"),
+            PathBuf::from("/tmp/zorgon/config.toml"),
             Initial::default(),
             None,
         );

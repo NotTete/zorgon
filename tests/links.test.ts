@@ -32,8 +32,8 @@ describe("image policy", () => {
     expect(classifyImage("a.png", null, "ask").kind).toBe("blocked");
   });
 
-  it("encodes local paths for the mdview protocol", () => {
-    expect(localImageUrl("/a b/c.png")).toBe("mdview://localhost/?p=%2Fa%20b%2Fc.png");
+  it("encodes local paths for the zorgon protocol", () => {
+    expect(localImageUrl("/a b/c.png")).toBe("zorgon://localhost/?p=%2Fa%20b%2Fc.png");
   });
 });
 

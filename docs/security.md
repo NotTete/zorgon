@@ -1,6 +1,6 @@
 # Security model
 
-mdview is a read-only viewer for arbitrary, untrusted Markdown. The design
+Zorgon is a read-only viewer for arbitrary, untrusted Markdown. The design
 assumes the file, its images, its links, and its diagrams are hostile.
 
 ## Invariants
@@ -35,14 +35,14 @@ assumes the file, its images, its links, and its diagrams are hostile.
   default-src 'none';
   script-src 'self';
   style-src 'self' 'unsafe-inline';
-  img-src 'self' mdview: data: https:;
+  img-src 'self' zorgon: data: https:;
   font-src 'self' data:;
   connect-src 'self' ipc: http://ipc.localhost;
   frame-src 'self' diagram: http://diagram.localhost;
   object-src 'none';
   base-uri 'none';
   form-action 'none';
-  media-src 'self' mdview: https:
+  media-src 'self' zorgon: https:
   ```
 
   Tauri may add hashes/nonces for its own initialization scripts; it does not
@@ -57,7 +57,7 @@ to an in-memory root set.
 Local images are rewritten to:
 
 ```text
-mdview://localhost/?p=<percent-encoded absolute path>
+zorgon://localhost/?p=<percent-encoded absolute path>
 ```
 
 The protocol handler:
@@ -111,7 +111,7 @@ Mermaid is the most complex renderer and therefore isolated:
 - The returned SVG is sanitized with DOMPurify's SVG profile. Scripts, style
   elements, `foreignObject`, images, anchors, event handlers, external
   `href`/`xlink:href`, and external `url(...)` references are removed. Because
-  Mermaid's own stylesheet is discarded, mdview injects a scoped stylesheet
+  Mermaid's own stylesheet is discarded, Zorgon injects a scoped stylesheet
   generated only from the trusted Base16 theme.
 
 See [mermaid-isolation.md](mermaid-isolation.md) for the spike results and the

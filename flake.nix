@@ -1,5 +1,5 @@
 {
-  description = "mdview — a fast, minimal, read-only Markdown viewer";
+  description = "Zorgon — a fast, minimal, read-only Markdown viewer";
 
   inputs.nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
 
@@ -10,7 +10,7 @@
       pkgs = import nixpkgs { inherit system; };
       lib = pkgs.lib;
 
-      npmDepsHash = "sha256-/8BxlddZWvG/D5JO4RNmQlOADnacszdQkckzy+VQs7w=";
+      npmDepsHash = "sha256-STkVdHbwPGWgmHcUqRCRugXp0SyMY5h/BxmoX6efnEs=";
 
       runtimeLibs = with pkgs; [
         webkitgtk_4_1
@@ -36,7 +36,7 @@
       ];
 
       frontend = pkgs.buildNpmPackage {
-        pname = "mdview-frontend";
+        pname = "zorgon-frontend";
         version = "0.1.0";
         src = self;
         inherit npmDepsHash;
@@ -49,7 +49,7 @@
       };
 
       frontendTests = pkgs.buildNpmPackage {
-        pname = "mdview-frontend-tests";
+        pname = "zorgon-frontend-tests";
         version = "0.1.0";
         src = self;
         inherit npmDepsHash;
@@ -62,8 +62,8 @@
         '';
       };
 
-      mdview = pkgs.rustPlatform.buildRustPackage {
-        pname = "mdview";
+      zorgon = pkgs.rustPlatform.buildRustPackage {
+        pname = "zorgon";
         version = "0.1.0";
         src = self;
 
@@ -89,15 +89,15 @@
         '';
 
         postInstall = ''
-          install -Dm644 packaging/mdview.desktop $out/share/applications/mdview.desktop
-          install -Dm644 packaging/mdview.svg $out/share/icons/hicolor/scalable/apps/mdview.svg
+          install -Dm644 packaging/zorgon.desktop $out/share/applications/zorgon.desktop
+          install -Dm644 packaging/zorgon.svg $out/share/icons/hicolor/scalable/apps/zorgon.svg
         '';
 
         meta = {
           description = "Minimal read-only Markdown viewer";
-          homepage = "https://github.com/NotTete/mdview";
+          homepage = "https://github.com/NotTete/zorgon";
           license = lib.licenses.mit;
-          mainProgram = "mdview";
+          mainProgram = "zorgon";
           platforms = [ "x86_64-linux" ];
         };
       };
@@ -117,12 +117,12 @@
       };
 
       packages.${system} = {
-        inherit frontend mdview;
-        default = mdview;
+        inherit frontend zorgon;
+        default = zorgon;
       };
 
       checks.${system} = {
-        default = mdview;
+        default = zorgon;
         frontend-tests = frontendTests;
       };
     };

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 /// A fast, minimal, read-only Markdown viewer.
 #[derive(Parser, Debug, Clone)]
 #[command(
-    name = "mdview",
+    name = "zorgon",
     version,
     about = "A fast, minimal, read-only Markdown viewer",
     disable_help_subcommand = true
@@ -42,7 +42,7 @@ pub struct Cli {
     #[arg(long)]
     pub no_math: bool,
 
-    /// Force opening a new window (the default when mdview is already running).
+    /// Force opening a new window (the default when zorgon is already running).
     #[arg(long)]
     pub new_window: bool,
 

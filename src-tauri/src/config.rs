@@ -162,8 +162,8 @@ impl Config {
 
 pub fn config_dir() -> PathBuf {
     directories::BaseDirs::new()
-        .map(|d| d.config_dir().join("mdview"))
-        .unwrap_or_else(|| PathBuf::from(".").join(".config/mdview"))
+        .map(|d| d.config_dir().join("zorgon"))
+        .unwrap_or_else(|| PathBuf::from(".").join(".config/zorgon"))
 }
 
 pub fn default_config_path() -> PathBuf {
@@ -231,7 +231,7 @@ mod tests {
     #[test]
     fn cli_overrides_security_and_markdown() {
         let cli = Cli::try_parse_from([
-            "mdview",
+            "zorgon",
             "--safe",
             "--no-mermaid",
             "--no-graphviz",

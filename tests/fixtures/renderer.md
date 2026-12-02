@@ -1,12 +1,12 @@
 ---
-title: mdview renderer fixture
+title: Zorgon renderer fixture
 author: test
 tags:
   - markdown
   - security
 ---
 
-# mdview renderer fixture
+# Zorgon renderer fixture
 
 A paragraph with **bold**, *italic*, ~~strikethrough~~, `inline code`, an
 [external link](https://example.com), a [relative link](security.md), and an
@@ -56,7 +56,7 @@ flowchart TD
 ```dot
 digraph G {
   rankdir=LR;
-  mdview -> markdown [label="render"];
+  zorgon -> markdown [label="render"];
   markdown -> svg [label="layout"];
 }
 ```
@@ -65,7 +65,7 @@ digraph G {
 
 ```rust
 fn main() {
-    println!("hello from mdview");
+    println!("hello from zorgon");
 }
 ```
 

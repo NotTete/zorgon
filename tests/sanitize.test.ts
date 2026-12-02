@@ -70,11 +70,11 @@ describe("SVG sanitizer", () => {
     const svg = sanitizeSvg(
       '<svg xmlns="http://www.w3.org/2000/svg"><g class="node"><rect width="10" height="10"/><text>A</text></g></svg>',
     );
-    const styled = styleMermaidSvg(svg, theme, "mdview-mermaid-1");
-    expect(styled).toContain('id="mdview-mermaid-1"');
+    const styled = styleMermaidSvg(svg, theme, "zorgon-mermaid-1");
+    expect(styled).toContain('id="zorgon-mermaid-1"');
     expect(styled).toContain("<style>");
     expect(styled).toContain(theme.base05);
     expect(styled).toContain(theme.base0D);
-    expect(styled).toContain("#mdview-mermaid-1 .node rect");
+    expect(styled).toContain("#zorgon-mermaid-1 .node rect");
   });
 });

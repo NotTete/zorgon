@@ -57,7 +57,7 @@ const statusline = new Statusline();
 let config: Config = structuredClone(defaultConfig);
 let themes: Theme[] = builtinThemes;
 let theme: Theme = builtinThemes[0];
-let configPath = "~/.config/mdview/config.toml";
+let configPath = "~/.config/zorgon/config.toml";
 let appVersion = "0.1.0";
 let diagramUrl = "diagram.html";
 
@@ -224,7 +224,7 @@ function updateWatch(doc: DocumentData | null): void {
   if (!inTauri()) return;
   const path = config.ui.watch && doc?.path ? doc.path : null;
   void invoke("set_watch", { path }).catch((err) => {
-    console.warn("mdview: could not configure watcher", err);
+    console.warn("zorgon: could not configure watcher", err);
   });
 }
 
@@ -233,7 +233,7 @@ function setWatchForCurrent(): void {
 }
 
 function welcomeMarkdown(): string {
-  return `# mdview
+  return `# Zorgon
 
 A fast, minimal, read-only Markdown viewer.
 
@@ -242,10 +242,10 @@ A fast, minimal, read-only Markdown viewer.
 ## Open a document
 
 \`\`\`bash
-mdview README.md
-mdview --watch README.md
-mdview --theme base16-gruvbox-dark-hard README.md
-mdview - < notes.md
+zorgon README.md
+zorgon --watch README.md
+zorgon --theme base16-gruvbox-dark-hard README.md
+zorgon - < notes.md
 \`\`\`
 
 Inside the viewer, press \`:\` and run \`open\`, or drop a Markdown file on the window.
@@ -284,7 +284,7 @@ Counts work like Vim: \`5j\`, \`3G\`.
 
 Raw HTML is disabled by default. Documents never execute JavaScript in the main
 page; Mermaid runs in a sandboxed, separate-origin iframe. Local images are
-served through a path-validated \`mdview://\` protocol, and remote images follow
+served through a path-validated \`zorgon://\` protocol, and remote images follow
 the configured policy (\`ask\` by default).
 `;
 }
@@ -328,7 +328,7 @@ async function displayDocument(
 ): Promise<void> {
   currentDoc = doc;
   statusline.setFile(doc.name);
-  setWindowTitle(`${doc.name} — mdview`);
+  setWindowTitle(`${doc.name} — Zorgon`);
 
   const { ok } = renderContent(doc.content, doc);
   if (!ok) return;
@@ -356,8 +356,8 @@ async function displayDocument(
 
 async function displayWelcome(options: DisplayOptions): Promise<void> {
   currentDoc = null;
-  statusline.setFile("mdview");
-  setWindowTitle("mdview");
+  statusline.setFile("Zorgon");
+  setWindowTitle("Zorgon");
   const { ok } = renderContent(welcomeMarkdown(), null);
   if (!ok) return;
 
@@ -726,7 +726,7 @@ async function executeCommand(raw: string): Promise<void> {
       toggleHelp(true);
       break;
     case "version":
-      statusline.message(`mdview ${appVersion}`);
+      statusline.message(`Zorgon ${appVersion}`);
       break;
     default:
       statusline.message(`Unknown command: ${command}`);
@@ -1204,7 +1204,7 @@ async function init(): Promise<void> {
   theme = findTheme(config.ui.theme, themes);
   applyTheme(theme);
   applyTypography();
-  setWindowTitle("mdview");
+  setWindowTitle("Zorgon");
   keymap = new Keymap(config.keys, handleAction);
 
   if (boot?.warning) showBanner(boot.warning, false);
@@ -1228,7 +1228,7 @@ async function init(): Promise<void> {
   }
 
   void setupTauriEvents().catch((err) => {
-    console.warn("mdview: event setup failed", err);
+    console.warn("zorgon: event setup failed", err);
   });
 }
 

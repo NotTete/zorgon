@@ -102,7 +102,7 @@ impl WatcherRegistry {
                             app_for_thread.emit_to(&label_for_thread, "document-changed", payload);
                     }
                     Ok(Err(err)) => {
-                        eprintln!("mdview: watch error: {err}");
+                        eprintln!("zorgon: watch error: {err}");
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,

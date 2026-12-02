@@ -1,6 +1,6 @@
-# mdview configuration
-# Default path: $XDG_CONFIG_HOME/mdview/config.toml
-# Override with: mdview --config PATH FILE
+# Zorgon configuration
+# Default path: $XDG_CONFIG_HOME/zorgon/config.toml
+# Override with: zorgon --config PATH FILE
 
 [ui]
 theme = "auto"                 # auto | base16-* | user theme file stem

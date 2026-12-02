@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "mdview",
+  "productName": "Zorgon",
   "version": "0.1.0",
-  "identifier": "org.mdview.Mdview",
+  "identifier": "org.zorgon.Zorgon",
   "build": {
     "beforeDevCommand": "npm run build && npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "withGlobalTauri": false,
     "windows": [],
     "security": {
-      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' mdview: data: https:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; frame-src 'self' diagram: http://diagram.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; media-src 'self' mdview: https:"
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' zorgon: data: https:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; frame-src 'self' diagram: http://diagram.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; media-src 'self' zorgon: https:"
     }
   },
   "bundle": {

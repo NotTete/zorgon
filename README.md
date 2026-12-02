@@ -1,14 +1,14 @@
-# mdview
+# Zorgon
 
 A fast, minimal, read-only Markdown viewer for Linux, in the spirit of
 Zathura. It uses Tauri v2 and the system WebKitGTK — no Electron, no Node.js at
 runtime, no editing.
 
 ```
-mdview README.md
-mdview --watch notes.md
-mdview --theme base16-gruvbox-dark-hard README.md
-mdview - < notes.md
+zorgon README.md
+zorgon --watch notes.md
+zorgon --theme base16-gruvbox-dark-hard README.md
+zorgon - < notes.md
 ```
 
 ## Features
@@ -25,15 +25,15 @@ mdview - < notes.md
 - Keyboard-first navigation, search, table of contents, command bar, history,
   zoom, lightbox, and live reload.
 - One document per window; multiple windows; single-instance forwarding.
-- Files, stdin, and a path-validated `mdview://` image protocol.
+- Files, stdin, and a path-validated `zorgon://` image protocol.
 
 ## Build and run
 
 With Nix (recommended):
 
 ```bash
-nix build .#mdview
-nix run .#mdview -- README.md
+nix build .#zorgon
+nix run .#zorgon -- README.md
 ```
 
 Development:
@@ -57,22 +57,22 @@ page zoom, and the page collapses to a one-character-wide column
 not a Markdown or layout problem.
 
 The Nix package and the `nix develop` shell both put
-`gsettings-desktop-schemas` on `XDG_DATA_DIRS`, so mdview works under Wayland
+`gsettings-desktop-schemas` on `XDG_DATA_DIRS`, so Zorgon works under Wayland
 out of the box, including NVIDIA + Hyprland. Manual builds must do the same.
 If you see the collapsed layout, install `gsettings-desktop-schemas` (or add its
-`share/gsettings-schemas/*` directory to `XDG_DATA_DIRS`) and restart. mdview
+`share/gsettings-schemas/*` directory to `XDG_DATA_DIRS`) and restart. Zorgon
 shows a banner explaining this when it detects an invalid DPI.
 
 X11 remains a fallback for graphics-driver issues unrelated to the schema:
 
 ```bash
-GDK_BACKEND=x11 mdview README.md
+GDK_BACKEND=x11 zorgon README.md
 ```
 
 ## CLI
 
 ```text
-mdview [FILE] [OPTIONS]
+zorgon [FILE] [OPTIONS]
 
   FILE                 Markdown file, or "-" for stdin
   --watch              enable automatic reload (default for local files)
@@ -148,10 +148,10 @@ Runtime settings: `font_size`, `mono_size`, `line_height`, `max_width`,
 Default path:
 
 ```text
-$XDG_CONFIG_HOME/mdview/config.toml
+$XDG_CONFIG_HOME/zorgon/config.toml
 ```
 
-(usually `~/.config/mdview/config.toml`; `--config PATH` overrides it.)
+(usually `~/.config/zorgon/config.toml`; `--config PATH` overrides it.)
 
 ```toml
 [ui]
@@ -193,7 +193,7 @@ frontmatter = "hide"           # hide | table | code
 Standard Base16 YAML schemes work as-is. Drop them in:
 
 ```text
-$XDG_CONFIG_HOME/mdview/themes/*.yaml
+$XDG_CONFIG_HOME/zorgon/themes/*.yaml
 ```
 
 The theme name is the file stem. Built-in schemes:
@@ -219,7 +219,7 @@ Every document is treated as hostile.
 - Document JavaScript never runs in the main page. Links are intercepted and
   resolved through Rust; `javascript:`, `data:`, `vbscript:`, and unknown
   schemes are blocked.
-- Local images use `mdview://` and are canonicalized, checked against the open
+- Local images use `zorgon://` and are canonicalized, checked against the open
   document directories and `allowed_roots`, size-limited, and served with an
   image MIME type. Path traversal and symlink escapes fail.
 - Remote images default to `ask`; HTTP images are always blocked. Clicking
@@ -242,7 +242,7 @@ See [docs/security.md](docs/security.md) and
 ```bash
 npm test                 # renderer, sanitizer, URL policy, search, themes
 cargo test --manifest-path src-tauri/Cargo.toml
-nix build .#mdview       # release build + Rust unit tests
+nix build .#zorgon       # release build + Rust unit tests
 ```
 
 Fixtures under `tests/fixtures/` include a full renderer sample, a malicious

@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=mdview
+Name=Zorgon
 Comment=Minimal read-only Markdown viewer
-Exec=mdview %f
+Exec=zorgon %f
 MimeType=text/markdown;text/x-markdown;
 Categories=Office;Viewer;
-Icon=mdview
-StartupWMClass=mdview
+Icon=zorgon
+StartupWMClass=zorgon
 Terminal=false

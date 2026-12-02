@@ -229,7 +229,7 @@ export function loadThemes(files: ThemeFile[]): Theme[] {
       const theme = parseUserTheme(file.content, file.name);
       byName.set(theme.name, theme);
     } catch (err) {
-      console.warn(`mdview: ignoring theme ${file.name}:`, err);
+      console.warn(`zorgon: ignoring theme ${file.name}:`, err);
     }
   }
   return [...byName.values()];

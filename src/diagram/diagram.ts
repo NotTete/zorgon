@@ -1,5 +1,5 @@
 interface RenderRequest {
-  type: "mdview-diagram-render";
+  type: "zorgon-diagram-render";
   id: number;
   code: string;
   theme: Record<string, string>;
@@ -75,7 +75,7 @@ const mermaidPromise = (async () => {
 })();
 
 function postResult(message: Record<string, unknown>): void {
-  window.parent.postMessage({ type: "mdview-diagram-result", ...message }, "*");
+  window.parent.postMessage({ type: "zorgon-diagram-result", ...message }, "*");
 }
 
 async function handleRender(request: RenderRequest): Promise<void> {
@@ -111,7 +111,7 @@ async function handleRender(request: RenderRequest): Promise<void> {
     }
 
     stage.replaceChildren();
-    const renderId = `mdview-mermaid-${id}-${Date.now()}`;
+    const renderId = `zorgon-mermaid-${id}-${Date.now()}`;
     const result = (await mermaid.render(renderId, code)) as MermaidResult;
     if (!result.svg || result.svg.length > 4 * 1024 * 1024) {
       throw new Error("Mermaid produced an invalid or oversized SVG");
@@ -134,7 +134,7 @@ async function handleRender(request: RenderRequest): Promise<void> {
     postResult({ id, error: message.slice(0, 4000), height: 0 });
   } finally {
     document
-      .querySelectorAll(`[id^="mdview-mermaid-${id}"]`)
+      .querySelectorAll(`[id^="zorgon-mermaid-${id}"]`)
       .forEach((el) => el.remove());
   }
 }
@@ -142,12 +142,12 @@ async function handleRender(request: RenderRequest): Promise<void> {
 window.addEventListener("message", (event: MessageEvent) => {
   if (event.source !== window.parent) return;
   const data = event.data as RenderRequest;
-  if (!data || data.type !== "mdview-diagram-render") return;
+  if (!data || data.type !== "zorgon-diagram-render") return;
   if (typeof data.id !== "number") return;
   void handleRender(data);
 });
 
 window.parent.postMessage(
-  { type: "mdview-diagram-ready", ipc: ipcExposed, parentAccessible },
+  { type: "zorgon-diagram-ready", ipc: ipcExposed, parentAccessible },
   "*",
 );
