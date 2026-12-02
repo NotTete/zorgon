@@ -102,6 +102,16 @@ describe("markdown pipeline", () => {
     expect(alert?.querySelector(".alert-title")?.textContent).toBe("Warning");
   });
 
+  it("escapes raw document HTML when raw HTML is disabled", () => {
+    const result = renderMarkdown(
+      '<script>alert(1)</script>\n\n<div onclick="x()">text</div>',
+      config(),
+    );
+    expect(result.html).not.toContain("<script>");
+    expect(result.html).not.toContain("<div");
+    expect(result.html).toContain("&lt;script&gt;");
+  });
+
   it("renders Markdown images but not raw HTML images by default", () => {
     const markdown = renderMarkdown(
       "![Zorgon logo](packaging/zorgon.svg)",

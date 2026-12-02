@@ -217,11 +217,23 @@ function createMarkdown(config: Config): MarkdownIt {
   return md;
 }
 
+let cachedMarkdown: { key: string; md: MarkdownIt } | null = null;
+
+function markdownFor(config: Config): MarkdownIt {
+  const key = `${config.security.allow_html ? 1 : 0}:${
+    config.markdown.math ? 1 : 0
+  }`;
+  if (cachedMarkdown?.key === key) return cachedMarkdown.md;
+  const md = createMarkdown(config);
+  cachedMarkdown = { key, md };
+  return md;
+}
+
 export function renderMarkdown(source: string, config: Config): RenderResult {
   const { body, raw } = splitFrontmatter(source);
   const frontmatter =
     raw === null ? "" : renderFrontmatter(raw, config.markdown.frontmatter);
-  const md = createMarkdown(config);
+  const md = markdownFor(config);
   const env: RenderEnv = {
     diagrams: [],
     diagramSeq: 0,

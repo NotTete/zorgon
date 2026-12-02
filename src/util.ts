@@ -61,3 +61,42 @@ export function formatBytes(bytes: number): string {
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
+
+const CSS_IDENTIFIER = /^-?[A-Za-z_][A-Za-z0-9_-]*$/;
+
+function quoteCssString(value: string): string {
+  return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+}
+
+/**
+ * Serialize a configured font family for the CSS `font-family` property.
+ *
+ * Unquoted CSS family names must be a sequence of identifiers. Names such as
+ * "Source Serif 4" contain a numeric token (`4`), which makes the declaration
+ * invalid; browsers then ignore it and fall back to the default font. Quote
+ * anything that is not a plain identifier sequence, while leaving generic
+ * families (`system-ui`, `sans-serif`, ...) and already-quoted names alone.
+ */
+export function cssFontFamily(family: string): string {
+  const value = family.trim();
+  if (!value) return "";
+  if (/^(['"]).*\1$/.test(value)) return value;
+
+  return value
+    .split(",")
+    .map((part) => {
+      const name = part.trim();
+      if (!name) return "";
+      if (/^(['"]).*\1$/.test(name)) return name;
+      const identifiers = name.split(/\s+/);
+      if (identifiers.every((token) => CSS_IDENTIFIER.test(token))) return name;
+      return quoteCssString(name);
+    })
+    .filter(Boolean)
+    .join(", ");
+}
+
+export function fontStack(primary: string, fallback: string): string {
+  const family = cssFontFamily(primary);
+  return family ? `${family}, ${fallback}` : fallback;
+}

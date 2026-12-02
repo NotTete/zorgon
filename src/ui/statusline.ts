@@ -22,13 +22,17 @@ export class Statusline {
   }
 
   setHeading(text: string | null): void {
-    this.heading.textContent = text ?? "";
-    this.heading.title = text ?? "";
+    const value = text ?? "";
+    if (this.heading.textContent === value) return;
+    this.heading.textContent = value;
+    this.heading.title = value;
   }
 
   setPosition(fraction: number): void {
     const percent = Math.round(Math.min(1, Math.max(0, fraction)) * 100);
-    this.position.textContent = `${percent}%`;
+    const value = `${percent}%`;
+    if (this.position.textContent === value) return;
+    this.position.textContent = value;
   }
 
   setZoom(zoom: number): void {
@@ -36,8 +40,9 @@ export class Statusline {
   }
 
   setSearch(current: number, total: number): void {
-    this.search.textContent =
-      total > 0 ? `${Math.max(current + 1, 1)}/${total}` : "";
+    const value = total > 0 ? `${Math.max(current + 1, 1)}/${total}` : "";
+    if (this.search.textContent === value) return;
+    this.search.textContent = value;
   }
 
   message(text: string, timeout = 4000): void {

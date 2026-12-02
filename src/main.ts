@@ -18,6 +18,7 @@ import { applyTheme, builtinThemes, findTheme, loadThemes } from "./themes";
 import type {
   Bootstrap,
   Config,
+  DiagramSpec,
   DocumentData,
   LinkResolution,
   Theme,
@@ -34,7 +35,7 @@ import { isEditableTarget, Keymap } from "./ui/keymap";
 import { Search } from "./ui/search";
 import { Statusline } from "./ui/statusline";
 import { Toc } from "./ui/toc";
-import { clamp, hashString, joinPosixPath } from "./util";
+import { clamp, fontStack, hashString, joinPosixPath } from "./util";
 
 function el<T extends HTMLElement>(selector: string): T {
   const node = document.querySelector<T>(selector);
@@ -69,6 +70,62 @@ let theme: Theme = builtinThemes[0];
 let configPath = "~/.config/zorgon/config.toml";
 let appVersion = "0.1.0";
 let diagramUrl = "diagram.html";
+
+interface CachedRender {
+  html: string;
+  diagrams: DiagramSpec[];
+  diagramLimitHit: boolean;
+}
+
+interface CachedDom {
+  nodes: Node[];
+  diagrams: DiagramSpec[];
+  diagramLimitHit: boolean;
+}
+
+const MAX_RENDER_CACHE = 16;
+const MAX_DOM_CACHE = 4;
+const renderCache = new Map<string, CachedRender>();
+const domCache = new Map<string, CachedDom>();
+let currentDiagrams: DiagramSpec[] = [];
+let currentDiagramLimitHit = false;
+
+function renderCacheKey(source: string): string {
+  return [
+    hashString(source),
+    source.length,
+    config.security.allow_html ? 1 : 0,
+    config.markdown.math ? 1 : 0,
+    config.markdown.mermaid ? 1 : 0,
+    config.markdown.graphviz ? 1 : 0,
+    config.markdown.frontmatter,
+    config.security.max_diagrams,
+    config.security.max_diagram_bytes,
+  ].join(":");
+}
+
+function domCacheKey(source: string, doc: DocumentData): string {
+  return `${renderCacheKey(source)}:${doc.dir ?? ""}:${
+    config.security.remote_images
+  }`;
+}
+
+function cacheCurrentDom(): void {
+  if (!currentDoc || search.getQuery() || content.childNodes.length === 0) {
+    return;
+  }
+  const key = domCacheKey(currentDoc.content, currentDoc);
+  domCache.delete(key);
+  domCache.set(key, {
+    nodes: [...content.childNodes],
+    diagrams: currentDiagrams,
+    diagramLimitHit: currentDiagramLimitHit,
+  });
+  if (domCache.size > MAX_DOM_CACHE) {
+    const oldest = domCache.keys().next().value;
+    if (oldest) domCache.delete(oldest);
+  }
+}
 
 const toc = new Toc({
   content,
@@ -289,6 +346,7 @@ interface DisplayOptions {
   hash?: string;
   scrollY?: number;
   preserve?: PreserveScroll;
+  previousContent?: string;
 }
 
 function inTauri(): boolean {
@@ -314,10 +372,6 @@ function showBanner(message: string, error = false): void {
 
 function hideBanner(): void {
   banner.hidden = true;
-}
-
-function fontStack(primary: string, fallback: string): string {
-  return primary.trim() ? `${primary}, ${fallback}` : fallback;
 }
 
 function applyTypography(): void {
@@ -361,6 +415,75 @@ function findBlock(key: string): HTMLElement | null {
     if (blockKey(element) === key) return element;
   }
   return null;
+}
+
+function firstChangedNeedle(
+  previous: string,
+  current: string,
+): string | null {
+  if (previous === current) return null;
+  const oldLines = previous.split("\n");
+  const newLines = current.split("\n");
+  let start = 0;
+  while (
+    start < oldLines.length &&
+    start < newLines.length &&
+    oldLines[start] === newLines[start]
+  ) {
+    start += 1;
+  }
+  let oldEnd = oldLines.length - 1;
+  let newEnd = newLines.length - 1;
+  while (
+    oldEnd >= start &&
+    newEnd >= start &&
+    oldLines[oldEnd] === newLines[newEnd]
+  ) {
+    oldEnd -= 1;
+    newEnd -= 1;
+  }
+  for (let index = start; index <= newEnd; index += 1) {
+    const needle = newLines[index]
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/^\s{0,3}(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|>\s*)/, "")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/[`*_~[\]]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 120);
+    if (needle.length >= 3) return needle;
+  }
+  return null;
+}
+
+function findChangedBlock(needle: string): HTMLElement | null {
+  const wanted = needle.toLowerCase();
+  const height = window.innerHeight;
+  let best: HTMLElement | null = null;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (const block of content.querySelectorAll<HTMLElement>(SCROLL_BLOCKS)) {
+    const text = (block.textContent ?? "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+    if (!text.includes(wanted)) continue;
+    const rect = block.getBoundingClientRect();
+    if (rect.bottom < -height * 0.25 || rect.top > height * 1.25) continue;
+    const distance = Math.abs(rect.top + rect.height / 2 - height / 2);
+    if (distance < bestDistance) {
+      best = block;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+function centeredTop(height: number, blockHeight: number): number {
+  return Math.max(
+    height * 0.25,
+    Math.min((height - blockHeight) / 2, height * 0.75 - blockHeight),
+  );
 }
 
 function captureScroll(): PreserveScroll {
@@ -408,7 +531,10 @@ function captureScroll(): PreserveScroll {
   };
 }
 
-function restoreScroll(preserve: PreserveScroll): void {
+function restoreScroll(
+  preserve: PreserveScroll,
+  changedNeedle: string | null = null,
+): void {
   const apply = (): void => {
     let anchor = preserve.anchorKey ? findBlock(preserve.anchorKey) : null;
     let follow = false;
@@ -419,36 +545,45 @@ function restoreScroll(preserve: PreserveScroll): void {
         ] ?? null;
       follow = true;
     }
+
     if (anchor) {
       const height = window.innerHeight;
       const anchorHeight = anchor.getBoundingClientRect().height;
       const targetTop = follow
-        ? Math.max(
-            height * 0.25,
-            Math.min((height - anchorHeight) / 2, height * 0.75 - anchorHeight),
-          )
+        ? centeredTop(height, anchorHeight)
         : preserve.anchorOffset;
       window.scrollBy(0, anchor.getBoundingClientRect().top - targetTop);
-      return;
-    }
-
-    if (preserve.heading) {
+    } else if (preserve.heading) {
       const heading = document.getElementById(preserve.heading);
       if (heading) {
         window.scrollBy(
           0,
           heading.getBoundingClientRect().top - preserve.headingOffset,
         );
-        return;
+      } else {
+        toc.scrollToHeading(preserve.heading);
       }
-      if (toc.scrollToHeading(preserve.heading)) return;
+    } else {
+      const max = Math.max(
+        0,
+        document.documentElement.scrollHeight - window.innerHeight,
+      );
+      window.scrollTo(0, max * preserve.ratio);
     }
 
-    const max = Math.max(
-      0,
-      document.documentElement.scrollHeight - window.innerHeight,
-    );
-    window.scrollTo(0, max * preserve.ratio);
+    if (changedNeedle) {
+      const changed = findChangedBlock(changedNeedle);
+      if (changed) {
+        const height = window.innerHeight;
+        const rect = changed.getBoundingClientRect();
+        if (rect.bottom > -height * 0.25 && rect.top < height * 1.25) {
+          window.scrollBy(
+            0,
+            rect.top - centeredTop(height, rect.height),
+          );
+        }
+      }
+    }
   };
   apply();
   requestAnimationFrame(apply);
@@ -544,9 +679,9 @@ Inside the viewer, press \`:\` and run \`open\`, or drop a Markdown file on the 
 | \`?\` | help |
 
 Counts work like Vim: \`5j\`, \`3G\`. Back and forward — including mouse side
-buttons — revisit files and section jumps. With the table of contents open,
-\`Tab\`/\`Shift+Tab\` or \`j\`/\`k\` select, and \`Enter\` jumps and closes it.
-In search, \`Tab\`/\`Shift+Tab\` cycle matches. In the command bar,
+buttons — revisit files and section jumps. \`Tab\` opens or closes the table
+of contents. With it open, \`j\`/\`k\` select, and \`Enter\` jumps and closes
+it. In search, \`Tab\`/\`Shift+Tab\` cycle matches. In the command bar,
 \`↑\`/\`↓\` recall prefix-matching history and \`Tab\`/\`Shift+Tab\` cycle
 suggestions.
 
@@ -582,20 +717,78 @@ function renderContent(
   doc: DocumentData | null,
 ): { ok: boolean } {
   try {
-    const result = renderMarkdown(source, config);
-    const clean = sanitizeHtml(result.html, result.mathMarker);
-    content.innerHTML = clean;
+    if (doc) {
+      const domKey = domCacheKey(source, doc);
+      const cachedDom = domCache.get(domKey);
+      if (cachedDom) {
+        domCache.delete(domKey);
+        domCache.set(domKey, cachedDom);
+        const fragment = document.createDocumentFragment();
+        for (const node of cachedDom.nodes) fragment.append(node);
+        content.replaceChildren(fragment);
+        currentDiagrams = cachedDom.diagrams;
+        currentDiagramLimitHit = cachedDom.diagramLimitHit;
+        diagramRenderer?.destroy();
+        diagramRenderer = null;
+        if (currentDiagrams.length > 0) {
+          diagramRenderer = new DiagramRenderer(
+            content,
+            currentDiagrams,
+            diagramUrl,
+            () => theme,
+          );
+        }
+        toc.build();
+        search.refresh(false);
+        if (currentDiagramLimitHit) {
+          statusline.message(
+            `Diagram limit reached (${config.security.max_diagrams}); some diagrams show source only`,
+          );
+        }
+        return { ok: true };
+      }
+    }
+
+    const key = renderCacheKey(source);
+    let cached = renderCache.get(key);
+    if (cached) {
+      renderCache.delete(key);
+      renderCache.set(key, cached);
+    } else {
+      const result = renderMarkdown(source, config);
+      cached = {
+        // With allow_html off, markdown-it escapes all document HTML. Raw HTML
+        // is only possible when opt-in, and that path still uses DOMPurify.
+        html: config.security.allow_html
+          ? sanitizeHtml(result.html, result.mathMarker)
+          : result.html,
+        diagrams: result.diagrams,
+        diagramLimitHit: result.diagramLimitHit,
+      };
+      renderCache.set(key, cached);
+      if (renderCache.size > MAX_RENDER_CACHE) {
+        const oldest = renderCache.keys().next().value;
+        if (oldest) renderCache.delete(oldest);
+      }
+    }
+
+    currentDiagrams = cached.diagrams;
+    currentDiagramLimitHit = cached.diagramLimitHit;
+    content.innerHTML = cached.html;
     enhanceContent(content, doc?.dir ?? null, config.security.remote_images);
     toc.build();
     diagramRenderer?.destroy();
-    diagramRenderer = new DiagramRenderer(
-      content,
-      result.diagrams,
-      diagramUrl,
-      () => theme,
-    );
+    diagramRenderer = null;
+    if (currentDiagrams.length > 0) {
+      diagramRenderer = new DiagramRenderer(
+        content,
+        currentDiagrams,
+        diagramUrl,
+        () => theme,
+      );
+    }
     search.refresh(false);
-    if (result.diagramLimitHit) {
+    if (currentDiagramLimitHit) {
       statusline.message(
         `Diagram limit reached (${config.security.max_diagrams}); some diagrams show source only`,
       );
@@ -614,6 +807,7 @@ async function displayDocument(
   doc: DocumentData,
   options: DisplayOptions,
 ): Promise<void> {
+  cacheCurrentDom();
   currentDoc = doc;
   statusline.setFile(doc.name);
   setWindowTitle(`${doc.name} — Zorgon`);
@@ -622,10 +816,15 @@ async function displayDocument(
   if (!ok) return;
   rememberFile(doc.path);
 
+  const changedNeedle =
+    options.preserve && options.previousContent
+      ? firstChangedNeedle(options.previousContent, doc.content)
+      : null;
+
   if (options.hash) {
     scrollToHash(options.hash);
   } else if (options.preserve) {
-    restoreScroll(options.preserve);
+    restoreScroll(options.preserve, changedNeedle);
   } else if (typeof options.scrollY === "number") {
     window.scrollTo(0, options.scrollY);
   } else {
@@ -663,6 +862,7 @@ function installFavicon(): void {
 }
 
 async function displayWelcome(options: DisplayOptions): Promise<void> {
+  cacheCurrentDom();
   currentDoc = null;
   statusline.setFile("Zorgon");
   setWindowTitle("Zorgon");
@@ -705,13 +905,16 @@ async function reloadDocument(preserve = true, silent = false): Promise<void> {
     return;
   }
   const path = currentDoc.path;
+  const previousContent = currentDoc.content;
   const saved = preserve ? captureScroll() : undefined;
+  const seq = ++reloadSeq;
   try {
     const doc = await invoke<DocumentData>("read_document", { path });
-    if (currentDoc?.path !== path) return;
+    if (seq !== reloadSeq || currentDoc?.path !== path) return;
     await displayDocument(doc, {
       recordHistory: false,
       preserve: saved,
+      previousContent,
     });
     if (!silent) statusline.message("Reloaded");
   } catch (err) {
@@ -1510,15 +1713,11 @@ function handleAction(action: string, count: number): void {
   }
 }
 
-let scrollScheduled = false;
+let statusTimer = 0;
 
 function updateStatus(): void {
   toc.updateActive();
-  const active = toc.activeId();
-  const heading = active
-    ? content.querySelector<HTMLElement>(`[id="${CSS.escape(active)}"]`)
-    : null;
-  statusline.setHeading(heading?.textContent?.trim() ?? null);
+  statusline.setHeading(toc.activeText());
   const max = Math.max(
     1,
     document.documentElement.scrollHeight - window.innerHeight,
@@ -1528,12 +1727,11 @@ function updateStatus(): void {
 }
 
 function scheduleStatus(): void {
-  if (scrollScheduled) return;
-  scrollScheduled = true;
-  requestAnimationFrame(() => {
-    scrollScheduled = false;
+  if (statusTimer !== 0) return;
+  statusTimer = window.setTimeout(() => {
+    statusTimer = 0;
     updateStatus();
-  });
+  }, 70);
 }
 
 function handleContentClick(event: MouseEvent): void {
@@ -1756,6 +1954,7 @@ async function setupTauriEvents(): Promise<void> {
 }
 
 let reloadTimer = 0;
+let reloadSeq = 0;
 let searchDebounce = 0;
 
 async function init(): Promise<void> {

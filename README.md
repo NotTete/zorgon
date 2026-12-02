@@ -159,8 +159,8 @@ zorgon [FILE] [OPTIONS]
 Counts work like Vim: `5j`, `3G` (third heading, or 30% down if there are fewer
 headings). `Shift+click` on a relative Markdown link opens it in a new window.
 History back/forward revisits both opened files and section jumps, like a
-browser. Mouse side buttons also move back and forward. With the table of
-contents open, `Tab`/`Shift+Tab` or `j`/`k` or `↑`/`↓` select a heading and
+browser. Mouse side buttons also move back and forward. `Tab` opens or closes
+the table of contents. With it open, `j`/`k` or `↑`/`↓` select a heading and
 `Enter` jumps to it and closes the panel. In the search bar,
 `Tab`/`Shift+Tab` cycle matches without moving focus. In the command bar,
 `↑`/`↓` recall history matching the current prefix, `Tab`/`Shift+Tab` cycle
@@ -271,8 +271,9 @@ not supported in v1; Base16 is the only theme surface.
 
 Every document is treated as hostile.
 
-- Raw HTML is disabled by default. When enabled, it is filtered through
-  DOMPurify; document CSS and event handlers are removed, and only safe inline
+- Raw HTML is disabled by default; document tags are escaped by the Markdown
+  parser. When enabled, the rendered output is filtered through DOMPurify;
+  document CSS and event handlers are removed, and only safe inline
   formatting/`details`/`summary`/`kbd` markup survives. KaTeX output keeps its
   own layout styles via a per-render random marker.
 - Document JavaScript never runs in the main page. Links are intercepted and

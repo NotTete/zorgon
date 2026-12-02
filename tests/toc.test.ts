@@ -37,32 +37,34 @@ function press(key: string, options: KeyboardEventInit = {}): KeyboardEvent {
 }
 
 describe("TOC keyboard navigation", () => {
-  it("moves the selection and jumps with Enter", () => {
+  it("moves with j/k and jumps with Enter", () => {
     const { toc, jumped } = makeToc();
     expect(toc.selectedId()).toBe("first");
 
-    expect(toc.handleKey(press("Tab"))).toBe(true);
+    expect(toc.handleKey(press("j"))).toBe(true);
     expect(toc.selectedId()).toBe("second");
-
-    expect(toc.handleKey(press("Tab", { shiftKey: true }))).toBe(true);
-    expect(toc.selectedId()).toBe("first");
 
     expect(toc.handleKey(press("2"))).toBe(true);
     expect(toc.handleKey(press("j"))).toBe(true);
-    expect(toc.selectedId()).toBe("third");
-
-    expect(toc.handleKey(press("ISO_Left_Tab", { shiftKey: true }))).toBe(
-      true,
-    );
-    expect(toc.selectedId()).toBe("second");
-
-    expect(toc.handleKey(press("ArrowUp"))).toBe(true);
     expect(toc.selectedId()).toBe("first");
 
+    expect(toc.handleKey(press("ArrowUp"))).toBe(true);
+    expect(toc.selectedId()).toBe("third");
+
     toc.toggle(true);
+    toc.select("third");
     expect(toc.handleKey(press("Enter"))).toBe(true);
-    expect(jumped).toEqual(["first"]);
+    expect(jumped).toEqual(["third"]);
     expect(toc.isOpen()).toBe(false);
+  });
+
+  it("leaves Tab to the keymap so it toggles the panel", () => {
+    const { toc } = makeToc();
+    expect(toc.handleKey(press("Tab"))).toBe(false);
+    expect(toc.handleKey(press("ISO_Left_Tab", { shiftKey: true }))).toBe(
+      false,
+    );
+    expect(toc.selectedId()).toBe("first");
   });
 
   it("finds the previous heading when already at a heading", () => {

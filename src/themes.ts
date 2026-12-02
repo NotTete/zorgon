@@ -280,6 +280,8 @@ export function themeVariables(theme: Theme): CssVariables {
     "--bg": theme.base00,
     "--surface": theme.base01,
     "--selection": theme.base02,
+    "--text-selection-bg": `rgba(${hexToRgb(theme.base0D).join(", ")}, 0.58)`,
+    "--text-selection-fg": theme.base05,
     "--muted": theme.base03,
     "--subtle": theme.base04,
     "--fg": theme.base05,

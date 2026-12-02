@@ -40,8 +40,13 @@ body {
 }
 
 ::selection {
-  background: var(--selection, #383838);
-  color: var(--bright, #e8e8e8);
+  background: var(--text-selection-bg, rgba(124, 175, 194, 0.58));
+  color: var(--text-selection-fg, #d8d8d8);
+}
+
+::-moz-selection {
+  background: var(--text-selection-bg, rgba(124, 175, 194, 0.58));
+  color: var(--text-selection-fg, #d8d8d8);
 }
 
 ::-webkit-scrollbar {
@@ -108,13 +113,50 @@ body {
   scroll-margin-top: 1rem;
 }
 
-.markdown-body h1,
+/* Give each heading level its own accent. color-mix() keeps the palette
+   readable on both the dark and light Base16 variants; the plain color is
+   the fallback for WebKit versions without color-mix(). */
+.markdown-body h1 {
+  color: var(--base0D);
+  color: color-mix(in srgb, var(--base0D) 72%, var(--fg));
+  border-bottom: 1px solid var(--base0D);
+  border-bottom-color: color-mix(in srgb, var(--base0D) 55%, var(--border));
+}
+
 .markdown-body h2 {
-  border-bottom: 1px solid var(--border);
+  color: var(--base0C);
+  color: color-mix(in srgb, var(--base0C) 72%, var(--fg));
+  border-bottom: 1px solid var(--base0C);
+  border-bottom-color: color-mix(in srgb, var(--base0C) 55%, var(--border));
+}
+
+.markdown-body h3 {
+  color: var(--base0A);
+  color: color-mix(in srgb, var(--base0A) 72%, var(--fg));
+}
+
+.markdown-body h4 {
+  color: var(--base09);
+  color: color-mix(in srgb, var(--base09) 72%, var(--fg));
+}
+
+.markdown-body h5 {
+  color: var(--base08);
+  color: color-mix(in srgb, var(--base08) 72%, var(--fg));
+}
+
+.markdown-body h6 {
+  color: var(--base0B);
+  color: color-mix(in srgb, var(--base0B) 65%, var(--fg));
 }
 
 .markdown-body a {
   color: var(--link);
+  overflow-wrap: anywhere;
+}
+
+.markdown-body code {
+  overflow-wrap: anywhere;
 }
 
 .markdown-body a:hover {
@@ -134,8 +176,11 @@ body {
 }
 
 .markdown-body blockquote {
-  border-left: 0.25em solid var(--border);
+  border-left: 0.25em solid var(--base0D);
+  border-radius: 0 6px 6px 0;
+  background: var(--surface);
   color: var(--subtle);
+  padding: 0.5em 1em;
 }
 
 .markdown-body blockquote.alert {
@@ -173,7 +218,10 @@ body {
 }
 
 .markdown-body table {
+  display: block;
+  max-width: 100%;
   border-color: var(--border);
+  overflow-x: auto;
 }
 
 .markdown-body table tr {
@@ -272,26 +320,31 @@ body {
   position: relative;
   background: var(--code-bg);
   border: 1px solid var(--border);
+  border-left: 3px solid var(--base0D);
   border-radius: 6px;
   padding: 0.9rem 1rem;
   overflow: auto;
   line-height: 1.5;
 }
 
-.markdown-body pre code {
-  background: transparent;
-  padding: 0;
-  font-family: var(--mono-font);
-  font-size: var(--mono-size);
-  border-radius: 0;
-}
-
 .markdown-body code {
   font-family: var(--mono-font);
   font-size: 0.9em;
+  color: var(--base08);
   background: var(--code-bg);
+  border: 1px solid var(--border);
   border-radius: 4px;
   padding: 0.15em 0.35em;
+}
+
+.markdown-body pre code {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  color: var(--fg);
+  font-family: var(--mono-font);
+  font-size: var(--mono-size);
 }
 
 .markdown-body pre .code-copy {
@@ -379,6 +432,14 @@ body {
 
 .hljs-strong {
   font-weight: 700;
+}
+
+.markdown-body ul > li::marker {
+  color: var(--base0C);
+}
+
+.markdown-body ol > li::marker {
+  color: var(--base0A);
 }
 
 .markdown-body input.task-checkbox {
@@ -587,9 +648,36 @@ body {
   outline-offset: -1px;
 }
 
+/* Match the document headings so the TOC reads as a colored outline. */
 .toc-level-1 > a {
-  color: var(--fg);
+  color: var(--base0D);
+  color: color-mix(in srgb, var(--base0D) 68%, var(--fg));
   font-weight: 600;
+}
+
+.toc-level-2 > a {
+  color: var(--base0C);
+  color: color-mix(in srgb, var(--base0C) 68%, var(--fg));
+}
+
+.toc-level-3 > a {
+  color: var(--base0A);
+  color: color-mix(in srgb, var(--base0A) 68%, var(--fg));
+}
+
+.toc-level-4 > a {
+  color: var(--base09);
+  color: color-mix(in srgb, var(--base09) 68%, var(--fg));
+}
+
+.toc-level-5 > a {
+  color: var(--base08);
+  color: color-mix(in srgb, var(--base08) 68%, var(--fg));
+}
+
+.toc-level-6 > a {
+  color: var(--base0B);
+  color: color-mix(in srgb, var(--base0B) 62%, var(--fg));
 }
 
 /* --- Search / command ------------------------------------------------- */

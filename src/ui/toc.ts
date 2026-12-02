@@ -11,16 +11,25 @@ export class Toc {
   private nav: HTMLElement;
   private onNavigate: (id: string) => void;
   private headings: HTMLElement[] = [];
+  private offsets: number[] = [];
   private items = new Map<string, HTMLLIElement>();
   private active: string | null = null;
+  private activeElement: HTMLElement | null = null;
   private selected: string | null = null;
   private count = "";
+  private refreshScheduled = false;
 
   constructor(options: TocOptions) {
     this.content = options.content;
     this.panel = options.panel;
     this.nav = options.nav;
     this.onNavigate = options.onNavigate;
+    if ("ResizeObserver" in window) {
+      const observer = new ResizeObserver(() => {
+        this.scheduleOffsetRefresh();
+      });
+      observer.observe(this.content);
+    }
     this.nav.addEventListener("click", (event) => {
       const target = event.target as HTMLElement;
       const link = target.closest<HTMLAnchorElement>("a[data-heading-id]");
@@ -46,6 +55,8 @@ export class Toc {
     if (this.headings.length === 0) {
       this.panel.hidden = true;
       this.active = null;
+      this.activeElement = null;
+      this.offsets = [];
       return;
     }
 
@@ -65,10 +76,24 @@ export class Toc {
       this.items.set(heading.id, item);
     }
     this.nav.append(list);
-    this.updateActive();
+    this.refreshOffsets();
     if (this.isOpen()) {
       this.select(this.active ?? this.headings[0]?.id ?? null, false);
     }
+  }
+
+  private scheduleOffsetRefresh(): void {
+    if (this.refreshScheduled) return;
+    this.refreshScheduled = true;
+    requestAnimationFrame(() => {
+      this.refreshScheduled = false;
+      this.refreshOffsets();
+    });
+  }
+
+  private refreshOffsets(): void {
+    this.offsets = this.headings.map((heading) => heading.offsetTop);
+    this.updateActive();
   }
 
   toggle(force?: boolean): boolean {
@@ -96,13 +121,22 @@ export class Toc {
   }
 
   updateActive(): void {
-    if (this.headings.length === 0) return;
+    if (this.headings.length === 0 || this.offsets.length === 0) return;
     const y = window.scrollY + 120;
-    let current = this.headings[0];
-    for (const heading of this.headings) {
-      if (heading.offsetTop <= y) current = heading;
-      else break;
+    let low = 0;
+    let high = this.offsets.length - 1;
+    let index = 0;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      if (this.offsets[middle] <= y) {
+        index = middle;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
     }
+    const current = this.headings[index];
+    this.activeElement = current;
     if (current.id === this.active) return;
     if (this.active) this.items.get(this.active)?.classList.remove("active");
     this.active = current.id;
@@ -120,6 +154,10 @@ export class Toc {
 
   activeId(): string | null {
     return this.active;
+  }
+
+  activeText(): string | null {
+    return this.activeElement?.textContent?.trim() ?? null;
   }
 
   headingAt(index: number): string | null {
@@ -169,18 +207,6 @@ export class Toc {
     const reset = (): void => {
       this.count = "";
     };
-    const isTab =
-      event.key === "Tab" ||
-      event.key === "ISO_Left_Tab" ||
-      event.code === "Tab";
-
-    if (isTab) {
-      for (let i = 0; i < times; i += 1) {
-        this.moveSelected(event.shiftKey ? -1 : 1);
-      }
-      reset();
-      return true;
-    }
 
     switch (event.key) {
       case "j":
@@ -218,15 +244,57 @@ export class Toc {
     }
   }
 
-  nearestHeadingId(): string | null {
-    if (this.headings.length === 0) return null;
-    const target = window.scrollY + 100;
-    let current = this.headings[0];
-    for (const heading of this.headings) {
-      if (heading.offsetTop <= target) current = heading;
-      else break;
+  private indexAt(y: number): number {
+    let low = 0;
+    let high = this.offsets.length - 1;
+    let index = 0;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      if (this.offsets[middle] <= y) {
+        index = middle;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
     }
-    return current.id;
+    return index;
+  }
+
+  private firstAbove(limit: number): number {
+    let low = 0;
+    let high = this.offsets.length - 1;
+    let result = -1;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      if (this.offsets[middle] > limit) {
+        result = middle;
+        high = middle - 1;
+      } else {
+        low = middle + 1;
+      }
+    }
+    return result;
+  }
+
+  private lastBelow(limit: number): number {
+    let low = 0;
+    let high = this.offsets.length - 1;
+    let result = -1;
+    while (low <= high) {
+      const middle = (low + high) >> 1;
+      if (this.offsets[middle] < limit) {
+        result = middle;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+    return result;
+  }
+
+  nearestHeadingId(): string | null {
+    if (this.headings.length === 0 || this.offsets.length === 0) return null;
+    return this.headings[this.indexAt(window.scrollY + 100)].id;
   }
 
   scrollToHeading(id: string, smooth = false): boolean {
@@ -241,19 +309,10 @@ export class Toc {
   }
 
   nextHeading(direction: 1 | -1): string | null {
-    if (this.headings.length === 0) return null;
+    if (this.headings.length === 0 || this.offsets.length === 0) return null;
     const y = window.scrollY + 16;
-    if (direction > 0) {
-      for (const heading of this.headings) {
-        if (heading.offsetTop > y + 2) return heading.id;
-      }
-      return null;
-    }
-    let previous: string | null = null;
-    for (const heading of this.headings) {
-      if (heading.offsetTop < y - 2) previous = heading.id;
-      else break;
-    }
-    return previous;
+    const index =
+      direction > 0 ? this.firstAbove(y + 2) : this.lastBelow(y - 2);
+    return index >= 0 ? this.headings[index].id : null;
   }
 }

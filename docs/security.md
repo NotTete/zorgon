@@ -7,7 +7,8 @@ assumes the file, its images, its links, and its diagrams are hostile.
 
 1. No document-provided JavaScript executes in the main viewer page.
 2. Only bundled scripts and the Tauri IPC bridge run in the main page.
-3. Document HTML is sanitized; document CSS is stripped.
+3. Document-provided HTML is escaped by default and sanitized when raw HTML
+   is enabled; document CSS is stripped.
 4. File access is limited to explicitly opened document directories plus
    configured `allowed_roots`.
 5. Network access never happens just because a document is opened. Remote
@@ -18,8 +19,10 @@ assumes the file, its images, its links, and its diagrams are hostile.
 
 ## Main page
 
-- `markdown-it` is configured with `html = false` by default. With
-  `security.allow_html = true`, raw HTML is still passed through DOMPurify.
+- `markdown-it` is configured with `html = false` by default, so every raw
+  HTML tag in the document is escaped by the parser. With
+  `security.allow_html = true`, the full rendered output is still passed
+  through DOMPurify.
 - DOMPurify removes `script`, `style`, `iframe`, `object`, `embed`, `form`,
   `base`, `meta`, `link`, `template`, and similar elements, plus event handlers,
   `srcdoc`, `srcset`, `ping`, and form attributes.
