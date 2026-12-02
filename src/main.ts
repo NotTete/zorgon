@@ -449,7 +449,20 @@ interface HistoryEntry {
 
 const history: HistoryEntry[] = [];
 let historyIndex = -1;
+let displayedHistoryIndex = -1;
+let historyFrame = 0;
+let pendingHistoryIndex: number | null = null;
+let historyBusy = false;
+let historyNavSeq = 0;
 const MAX_HISTORY_DOC_BYTES = 32 * 1024 * 1024;
+
+function cancelPendingHistory(): void {
+  pendingHistoryIndex = null;
+  if (historyFrame !== 0) {
+    cancelAnimationFrame(historyFrame);
+    historyFrame = 0;
+  }
+}
 
 function historyDocWeight(doc: DocumentData): number {
   return doc.content.length * 2 + 512;
@@ -775,6 +788,8 @@ function pushHistory(doc: DocumentData | null, hash: string): void {
   });
   if (history.length > 50) history.shift();
   historyIndex = history.length - 1;
+  displayedHistoryIndex = historyIndex;
+  historyBusy = false;
   trimHistoryDocuments();
 }
 
@@ -791,7 +806,13 @@ function jumpToSection(hash: string): void {
 }
 
 function saveCurrentScroll(): void {
-  if (historyIndex >= 0) history[historyIndex].scrollY = window.scrollY;
+  if (
+    historyIndex >= 0 &&
+    displayedHistoryIndex === historyIndex &&
+    pendingHistoryIndex === null
+  ) {
+    history[historyIndex].scrollY = window.scrollY;
+  }
 }
 
 function updateWatch(doc: DocumentData | null): void {
@@ -804,6 +825,16 @@ function updateWatch(doc: DocumentData | null): void {
 
 function setWatchForCurrent(): void {
   updateWatch(currentDoc);
+}
+
+let watchTimer = 0;
+
+function scheduleWatchForCurrent(): void {
+  window.clearTimeout(watchTimer);
+  watchTimer = window.setTimeout(() => {
+    watchTimer = 0;
+    updateWatch(currentDoc);
+  }, 120);
 }
 
 function welcomeMarkdown(): string {
@@ -966,6 +997,7 @@ async function displayDocument(
   doc: DocumentData,
   options: DisplayOptions,
 ): Promise<void> {
+  cancelPendingHistory();
   historyNavSeq += 1;
   cacheCurrentDom();
   cacheDocument(doc);
@@ -975,7 +1007,7 @@ async function displayDocument(
 
   const { ok } = await renderContent(doc.content, doc);
   if (!ok) return;
-  rememberFile(doc.path);
+  if (options.recordHistory) rememberFile(doc.path);
 
   const changedNeedle =
     options.preserve && options.previousContent
@@ -1001,7 +1033,7 @@ async function displayDocument(
     trimHistoryDocuments();
   }
 
-  setWatchForCurrent();
+  scheduleWatchForCurrent();
   scheduleStatus();
 }
 
@@ -1025,6 +1057,7 @@ function installFavicon(): void {
 }
 
 async function displayWelcome(options: DisplayOptions): Promise<void> {
+  cancelPendingHistory();
   historyNavSeq += 1;
   cacheCurrentDom();
   currentDoc = null;
@@ -1051,7 +1084,6 @@ async function displayWelcome(options: DisplayOptions): Promise<void> {
 }
 
 let revalidateSeq = 0;
-
 async function revalidateDocument(
   path: string,
   cached: DocumentData,
@@ -1142,8 +1174,6 @@ function rerenderCurrent(): void {
   });
 }
 
-let historyNavSeq = 0;
-
 async function showHistoryEntry(entry: HistoryEntry, seq: number): Promise<void> {
   if (!entry.path) {
     await displayWelcome({
@@ -1198,28 +1228,56 @@ async function showHistoryEntry(entry: HistoryEntry, seq: number): Promise<void>
 
 function navigateHistory(delta: 1 | -1): void {
   if (history.length === 0) return;
-  saveCurrentScroll();
   const next = historyIndex + delta;
   if (next < 0 || next >= history.length) {
     statusline.message(delta > 0 ? "No later history" : "No earlier history");
     return;
   }
+  if (
+    !historyBusy &&
+    pendingHistoryIndex === null &&
+    displayedHistoryIndex === historyIndex
+  ) {
+    saveCurrentScroll();
+  }
   historyIndex = next;
+  ++historyNavSeq;
   const entry = history[next];
-  const seq = ++historyNavSeq;
-  if (entry.doc) {
-    if (currentDoc?.path && currentDoc.path === entry.doc.path) {
-      window.scrollTo(0, entry.scrollY);
-      updateStatus();
-      return;
-    }
-    void displayDocument(entry.doc, {
-      recordHistory: false,
-      scrollY: entry.scrollY,
-    });
+  const sameDocument =
+    entry.path !== null &&
+    (entry.path === "stdin"
+      ? currentDoc?.fromStdin === true
+      : currentDoc?.path === entry.path);
+
+  if (sameDocument) {
+    cancelPendingHistory();
+    historyBusy = false;
+    displayedHistoryIndex = next;
+    window.scrollTo(0, entry.scrollY);
+    updateStatus();
     return;
   }
-  void showHistoryEntry(entry, seq);
+
+  // Coalesce rapid back/forward presses into one render on the next frame.
+  // Holding Ctrl+J/Ctrl+K then skips intermediate documents instead of
+  // synchronously rendering every page in the burst.
+  pendingHistoryIndex = next;
+  if (historyFrame !== 0) return;
+  historyFrame = requestAnimationFrame(() => {
+    historyFrame = 0;
+    const target = pendingHistoryIndex;
+    pendingHistoryIndex = null;
+    if (target === null || target !== historyIndex) return;
+    const targetEntry = history[target];
+    if (!targetEntry) return;
+    historyBusy = true;
+    void showHistoryEntry(targetEntry, historyNavSeq).finally(() => {
+      if (historyIndex === target) {
+        historyBusy = false;
+        displayedHistoryIndex = target;
+      }
+    });
+  });
 }
 
 function setTheme(name: string, announce = true): void {
@@ -2046,7 +2104,13 @@ function updateStatus(): void {
     document.documentElement.scrollHeight - window.innerHeight,
   );
   statusline.setPosition(window.scrollY / max);
-  if (historyIndex >= 0) history[historyIndex].scrollY = window.scrollY;
+  if (
+    historyIndex >= 0 &&
+    displayedHistoryIndex === historyIndex &&
+    pendingHistoryIndex === null
+  ) {
+    history[historyIndex].scrollY = window.scrollY;
+  }
 }
 
 function scheduleStatus(): void {

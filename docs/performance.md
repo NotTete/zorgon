@@ -61,6 +61,24 @@ are inserted. Revisiting a page that was opened during the same session is
 usually the low end of the ranges; opening a new page from disk is the high
 end.
 
+### History back/forward (`Ctrl+J` / `Ctrl+K`)
+
+Rapid history presses are coalesced into one render on the next animation
+frame, so intermediate pages in a burst are skipped instead of each triggering
+a synchronous render. In a 60-press alternating test on a 186 KiB document:
+
+- key handler: ~0.1 ms average
+- frame median: 16.8 ms (60 fps)
+- frame p95: ~41 ms
+- frames over 50 ms: 0
+
+For a 1.06 MiB document the key handler is still ~0.1 ms, but each displayed
+page still costs roughly 150-200 ms of browser layout/paint. The cache removes
+the Markdown parse, not the layout. Keeping 1 MiB documents at 60 fps during
+rapid history switching would need block virtualization (or applying
+`content-visibility` to every top-level block, which currently makes TOC and
+scroll offsets less exact).
+
 ## Verification
 
 ```bash
