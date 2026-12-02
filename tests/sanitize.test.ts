@@ -68,7 +68,7 @@ describe("SVG sanitizer", () => {
   it("adds a scoped, theme-derived stylesheet for Mermaid output", async () => {
     const theme = builtinThemes.find((t) => t.name === "base16-gruvbox-dark-hard")!;
     const svg = sanitizeSvg(
-      '<svg xmlns="http://www.w3.org/2000/svg"><g class="node"><rect width="10" height="10"/><text>A</text></g></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" width="100%" viewBox="0 0 120 360"><g class="node"><rect width="10" height="10"/><text>A</text></g></svg>',
     );
     const styled = styleMermaidSvg(svg, theme, "zorgon-mermaid-1");
     expect(styled).toContain('id="zorgon-mermaid-1"');
@@ -76,5 +76,9 @@ describe("SVG sanitizer", () => {
     expect(styled).toContain(theme.base05);
     expect(styled).toContain(theme.base0D);
     expect(styled).toContain("#zorgon-mermaid-1 .node rect");
+    // Sanitization removes Mermaid's inline max-width style; the intrinsic
+    // viewBox dimensions must be restored so tall diagrams do not scale up.
+    expect(styled).toContain('width="120"');
+    expect(styled).toContain('height="360"');
   });
 });

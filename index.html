@@ -4,25 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Zorgon</title>
-    <style>
-      /* Paint the themed background before the stylesheet and app boot, so the
-         window never flashes white while the bundled CSS is loading. */
-      html {
-        background: #181818;
-        color: #d8d8d8;
-        color-scheme: dark;
-      }
-      @media (prefers-color-scheme: light) {
-        html {
-          background: #f8f8f8;
-          color: #383838;
-          color-scheme: light;
-        }
-      }
-      body {
-        margin: 0;
-      }
-    </style>
+    <link rel="stylesheet" href="/src/styles/critical.css" />
   </head>
   <body>
     <div id="app">

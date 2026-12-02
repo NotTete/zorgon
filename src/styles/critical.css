@@ -1,0 +1,20 @@
+/* Paint the themed background before the bundled application CSS arrives.
+   Keep this external: an inline <style> would make Tauri add a style nonce,
+   which disables 'unsafe-inline' and blocks KaTeX/Mermaid inline styles. */
+html {
+  background: #181818;
+  color: #d8d8d8;
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: light) {
+  html {
+    background: #f8f8f8;
+    color: #383838;
+    color-scheme: light;
+  }
+}
+
+body {
+  margin: 0;
+}

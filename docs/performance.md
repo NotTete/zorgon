@@ -34,8 +34,12 @@ open.
 - **Heavy block containment.** Off-screen `pre` and `table` blocks use
   `content-visibility: auto`; text blocks stay fully laid out so TOC offsets,
   heading navigation, live-reload anchoring, and search scrolling stay exact.
-- **Critical inline background.** `index.html` paints the theme background
-  before the bundled CSS arrives, avoiding a white flash.
+- **Mermaid sizing.** The SVG sanitizer removes Mermaid's inline `max-width`
+  style, so the intrinsic `viewBox` width/height is restored. Without it, a
+  tall diagram scales to the full column width and its text becomes enormous.
+- **Critical background CSS.** `src/styles/critical.css` paints the theme
+  background before the app CSS arrives, avoiding a white flash. It is an
+  external stylesheet, not an inline `<style>`.
 
 ## Measurements
 
@@ -89,3 +93,16 @@ nix develop --command cargo test --manifest-path src-tauri/Cargo.toml
 The frontend suite includes LRU eviction tests. The Rust suite covers document
 limits, path resolution, symlink/traversal rejection, Graphviz limits, and
 command history.
+
+## CSP note
+
+Do not add inline `<style>` blocks to `index.html`. Tauri injects a style nonce
+for them, and a nonce makes the CSP ignore `'unsafe-inline'`. That blocks the
+inline `style` attributes KaTeX needs for superscript/fraction positioning and
+the `<style>` element Mermaid needs for its diagram colors. With those styles
+blocked, math renders misaligned and dark-theme Mermaid diagrams become black.
+
+Keep critical CSS in an external stylesheet (`src/styles/critical.css`).
+`tests/csp.test.ts` guards against reintroducing an inline style block. The
+Mermaid sanitizer also restores the intrinsic `viewBox` size as `width`/`height`
+attributes so tall diagrams keep their intended size.

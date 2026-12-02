@@ -120,6 +120,25 @@ export function styleMermaidSvg(svg: string, theme: Theme, rootId: string): stri
   if (!root || root.tagName.toLowerCase() !== "svg") return svg;
   root.id = rootId;
 
+  // Mermaid puts its intrinsic size in a root `style="max-width: ..."`. The
+  // sanitizer removes all style attributes, so restore the same constraint as
+  // width/height attributes. Otherwise `width="100%"` makes a tall diagram
+  // scale up to the full column width and its text becomes enormous.
+  const viewBox = (root.getAttribute("viewBox") ?? "")
+    .trim()
+    .split(/[\s,]+/)
+    .map((part) => Number.parseFloat(part));
+  if (
+    viewBox.length === 4 &&
+    Number.isFinite(viewBox[2]) &&
+    viewBox[2] > 0 &&
+    Number.isFinite(viewBox[3]) &&
+    viewBox[3] > 0
+  ) {
+    root.setAttribute("width", String(viewBox[2]));
+    root.setAttribute("height", String(viewBox[3]));
+  }
+
   const css = `
 #${rootId} { font-family: sans-serif; font-size: 16px; }
 #${rootId} text { fill: ${theme.base05} !important; }
